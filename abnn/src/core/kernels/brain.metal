@@ -151,14 +151,14 @@ kernel void monte_carlo_traversal(
     }
 
     /* plasticity core ------------------------------------------- */
-    float dW;
-    if (fired) {
-        dW = aLTP * (1.f - s.w);
-    } else {
-        float ltd = (passType == PASS_REWARD) ? aLTD * 0.5f   // NEW
-                                              : aLTD;
-        dW = -ltd * s.w;
-    }
+    /* compute dW --------------------------------------------------- */
+    float aLTP_eff = aLTP;
+    if (passType == PASS_REWARD && isOutSyn)
+        aLTP_eff = 0.30f;          // 2× potentiation only on outputs in reward
+
+    float dW = fired ? (aLTP_eff * (1.f - s.w))
+                     : (-aLTD * s.w);
+
 
     float R    = *reward;
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);

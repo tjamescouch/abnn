@@ -290,3 +290,47 @@ Reducing depression cut update magnitude but did **not** reverse the loss trend,
 -------------------------------------------------------------------------------------------------------
 
 
+* EXP: Use sign-only reward (no magnitude) — reinforces only when loss drops
+  - Change: rVal = ±kGain / (tRate+0.02) depending on sign(lastLoss - loss);
+            0 if no change.
+  - Expect: dWrew becomes sparse but always helpful; EMA-Loss should stop rising.
+
+
+## 2024-07-05  – Use ± sign reward (no magnitude)
+Change
+:  rVal now ±kGain/(tRate+0.02) depending on sign(lastLoss – loss).
+
+Result
+:  
+  • Reward passes still fire ≈ 1 600 spikes; outputs ≈ 7 spikes/pass.  
+  • dWrew 32 – 52 (similar scale).  
+  • EMA-Loss continues to rise (0.085 → 0.107).  
+  → Loss sign gating did not reverse drift.
+Verdict ✘
+: Updates remain mis-directed; strengthening wrong output neurons is still likely.
+
+
+
+---------------------------------------------------------------------------------------------------
+
+* EXP: Double LTP for output synapses during reward passes (aLTP 0.15 → 0.30)
+  - Change: in kernel, if PASS_REWARD & isOutSyn, use aLTP_eff = 0.30.
+  - Expect: dWrew increases on correct outputs; EMA-Loss flattens or falls.
+
+
+## 2024-07-05  – Output-only LTP ×2 in reward phase
+Change
+:  In kernel, when `(PASS_REWARD && isOutSyn)` set `aLTP_eff = 0.30`.
+
+Result
+:  
+  * Reward spikes ≈ 1 650 /pass (same).  
+  * Avg reward spikes at outputs ≈ 7 /pass (same).  
+  * **dWrew** now 43 – 63 (↑ versus 32 – 52).  
+  * **EMA-Loss still climbs** (0.086 → 0.103).  
+
+Verdict ✘  
+Bigger potentiation increases update magnitude but does not lower loss, confirming that weight changes keep reinforcing *non-target* outputs.
+
+
+------------------------------------------------------------------------------------------------------
