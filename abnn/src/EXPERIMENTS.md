@@ -19,3 +19,26 @@ Result
 
 Action
 : Keep linear rule (simpler), but reward phase now clearly needs its own spike boost.
+
+----------------------------------------------------------------------------------------------
+
+* EXP: Reward-mode output boost 4×
+  - Change: in `brain.metal` (PASS_REWARD) multiply exploreScale by 4.0
+            **only** for synapses where dst ∈ output layer.
+  - Expect: Avg reward spikes rises from ~1 → ≥5 per pass.
+            dWrew ≥ 10; EMA-Loss flattens or drops within two reward windows.
+
+## 2024-07-05  –  Reward-mode output boost 4×
+Change
+: In `brain.metal`, PASS_REWARD branch now multiplies `exploreScale`
+  by 4 × when `isOutSyn == true`.
+
+Result
+: ⏱ avg spikes used rose from ~3 → **~60** in reward passes  
+  (hidden layer significantly more active).  
+  **Avg reward spikes** at outputs still ≈ 1/pass.  
+  `dWrew` ~0; loss keeps rising.  
+
+Verdict ✘
+: Extra hidden activity did not translate into more *output* spikes;
+  probability at output synapses is still too low.

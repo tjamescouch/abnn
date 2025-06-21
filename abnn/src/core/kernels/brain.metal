@@ -127,7 +127,7 @@ kernel void monte_carlo_traversal(
     /* spike probability --------------------------------------------- */
     float p;
     if (passType == PASS_REWARD) {
-        float boost = isOutSyn ? (exploreScale * 2.0f) : exploreScale;
+        float boost = isOutSyn ? (exploreScale * 4.0f) : exploreScale;
         p = clamp(s.w * boost, 0.f, 1.f);           // linear boost
     } else {
         p = clamp(s.w * BASE_SCALE, 0.f, 1.f);
