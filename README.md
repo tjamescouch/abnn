@@ -2,6 +2,8 @@
 
 A biologically inspired, stochastic spiking neural network implemented in modern C++ (C++17) and Metal. ABNN uses event-driven Monte Carlo traversal, STDP, homeostatic plasticity, and reward modulation to learn arbitrary functional mappings.
 
+### Currently convergence is limited to teacher mode. ###
+
 ---
 
 ## 1. Overview
