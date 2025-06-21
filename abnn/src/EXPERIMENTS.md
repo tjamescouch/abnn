@@ -70,3 +70,30 @@ Verdict ✘
 
 
 ----------------------------------------------------------------------------------------------
+
+
+* EXP: Remove output-neuron refractory delay (REFRACTORY 2 → 0)
+  - Change: `#define REFRACTORY 0u` in brain.metal.
+  - Expect: Output neurons can spike again immediately in reward mode.
+            Avg reward spikes should climb above 5; dWrew ≳ 10;
+            EMA-Loss stabilises or drops.
+            
+            
+    
+## 2024-07-05  –  REFRACTORY 2 → 0
+Change
+: Set `#define REFRACTORY 0u` in `brain.metal`.
+
+Result
+:  
+  * Teacher pass #1: budget used **4 446 spikes** (down from 62 860 but still huge).  
+    Loss jumped from 0.02 → 0.085 (outputs spiking constantly but not matching target).  
+  * Reward passes: ⏱ spikes used ↑ to ~16 / pass, yet **Avg reward spikes at outputs still ≈ 1**.  
+  * `dWrew` occasionally 0 – 2.3, loss continues rising.
+
+Verdict ✘
+: Removing refractoriness let hidden spikes through, but output neurons remain silent; probability at hidden→output synapses is still the bottleneck.
+
+
+
+----------------------------------------------------------------------------------------------
