@@ -183,3 +183,51 @@ constexpr float kGain = 120.0f;   // was 40.0f
 ----------------------------------------------------------------------------------------------
 
 
+## Next targeted experiment (EXP #9) — increase reward-gain to convert Δloss→reward
+
+**Hypothesis**  
+We now have output spikes, but the reward signal (kGain × delta) is capped at ±0.3, so weight updates per pass can’t overcome LTD and homeostatic drift.  Raising the gain should create a stronger positive reward when loss improves, helping weights move in the right direction.
+
+| Parameter | Current | Test value |
+|-----------|---------|------------|
+| `kGain` (BrainEngine::run_one_pass, reward buffer) | 40.0f | **120.0f** |
+| Reward clamp | ±0.3 | keep |
+
+**Single edit in host code**
+
+```cpp
+constexpr float kGain = 120.0f;   // was 40.0f
+
+
+
+* EXP: Triple reward gain (kGain 40 → 120)
+  - Change: BrainEngine::run_one_pass() sets kGain = 120.
+  - Expect: With ~7 output spikes/pass, dWrew should rise above 100,
+            EMA-Loss should flatten or begin falling.
+
+
+## 2024-07-05  – Reward gain ×3  (kGain 40 → 120)
+Change
+:  In `BrainEngine::run_one_pass()`, set  
+  `constexpr float kGain = 120.0f`.
+
+Result
+:  
+  * ⏱ reward spikes ≈ 1 800 / pass (unchanged).  
+  * **Avg reward spikes at outputs** ≈ 7 / pass (steady).  
+  * **dWrew** jumped to **60 – 73** (previous max ≈ 37).  
+  * **EMA-Loss** still creeps up after each reward window (0.086 → 0.097).  
+
+Verdict ✘  
+Stronger reward scales weight updates but still doesn’t translate into loss reduction.  The signs/timing of updates are likely wrong—weights may be strengthened on incorrect output neurons.
+
+
+
+
+-----------------------------------------------------------------------------------------------
+
+
+* EXP: Halve LTD during reward passes
+  - Change: in plasticity core, set LTD = aLTD*0.5 when PASS_REWARD.
+  - Expect: dWrew remains high; EMA-Loss flatter or decreasing.
+

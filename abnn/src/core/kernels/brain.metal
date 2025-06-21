@@ -150,9 +150,15 @@ kernel void monte_carlo_traversal(
             fired = false;                 // lost the race
     }
 
-    /* ----- plasticity core ---------------------------------------- */
-    float dW = fired ? (aLTP * (1.f - s.w))
-                     : (-aLTD * s.w);          // default LTD
+    /* plasticity core ------------------------------------------- */
+    float dW;
+    if (fired) {
+        dW = aLTP * (1.f - s.w);
+    } else {
+        float ltd = (passType == PASS_REWARD) ? aLTD * 0.5f   // NEW
+                                              : aLTD;
+        dW = -ltd * s.w;
+    }
 
     float R    = *reward;
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
