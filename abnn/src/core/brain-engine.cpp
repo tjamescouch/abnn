@@ -233,8 +233,19 @@ std::vector<bool> BrainEngine::run_one_pass()
     auto   spikes = brain_->read_outputs();
     DBG_OUT d     = brain_->read_debug_outputs();   // snapshot *then* counters reset
     
-    //long nSpikes = std::count(spikes.begin(), spikes.end(), true);
-    //std::cout << "Reward mode spikes: " << nSpikes << "\n";
+    // compute overlap with expected teacher targets
+    uint32_t match = 0, wrong = 0;
+    for (uint32_t o = 0; o < nOut_; ++o) {
+        bool tgt = (expected[o] > 0.5f);
+        if (spikes[o] && tgt)  match++;
+        else if (spikes[o] && !tgt) wrong++;
+    }
+
+    float signedR = 0.f;
+    if (match > 0 && wrong == 0)  signedR = +1.f;   // only correct spikes
+    else if (wrong > 0 && match == 0) signedR = -1.f; // only wrong spikes
+    // mixed or no spikes → reward 0
+
 
 
     /* ---------- aggregate counters (1000-pass window) -------------- */
@@ -305,10 +316,14 @@ std::vector<bool> BrainEngine::run_one_pass()
         /* reward buffer -------------------------------------------- */
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
         constexpr float kGain = 120.0f;
-        float delta = static_cast<float>(lastLoss_ - loss);   // already there
-        float signedR = (delta > 0.f ? +1.f : (delta < 0.f ? -1.f : 0.f));  // NEW
+
         float tRate  = std::max(teacherRate, 0.05f);
         float rVal   = std::clamp(kGain * signedR / (tRate + 0.02f), -0.3f, 0.3f);
+        
+        std::cout << "reward sign=" << signedR
+                  << " match=" << match << " wrong=" << wrong
+                  << " rVal=" << rVal << '\n';
+
 
         *rPtr = rVal;
         brain_->reward_buffer()->didModifyRange(NS::Range(0, sizeof(float)));

@@ -2,6 +2,8 @@
 #include <cmath>     /* std::sin, M_PI */
 #include "stimulus-provider.h"
 
+#include <random>
+
 /* ctor initialises parameters */
 FunctionalDataset::FunctionalDataset(uint32_t nInput,
                                      uint32_t nOutput,
@@ -25,10 +27,17 @@ std::vector<float> FunctionalDataset::nextInput()
 {
     std::vector<float> v(nInput_);
     
+    static std::mt19937_64 rng{std::random_device{}()};
+    static uint64_t passCtr = 0;
+    
     /* advance phase: phase = phase + f * dt  (wrap at 1.0) */
     phase_ += fHz_ * dt_;
     if (phase_ > 1.0) phase_ -= 1.0;
     tSec_  += dt_;
+    
+    
+    if (++passCtr % 1000 == 0)         // new phase every 1k passes
+        phase_ = std::uniform_real_distribution<float>(0.f, 2*M_PI)(rng);
 
     for (uint32_t i = 0; i < nInput_; ++i) {
         double x = static_cast<double>(i) / nInput_;           /* 0‒1 */

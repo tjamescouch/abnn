@@ -334,3 +334,9 @@ Bigger potentiation increases update magnitude but does not lower loss, confirmi
 
 
 ------------------------------------------------------------------------------------------------------
+
+* EXP: Teacher-shaped reward — positive only when all spikes match teacher targets
+  - Change: host checks overlap of reward-pass spikes with expected vector;
+            sets signedR = +1, –1, or 0.
+  - Expect: dWrew becomes sparse but directional; EMA-Loss flattens or drops.
+
