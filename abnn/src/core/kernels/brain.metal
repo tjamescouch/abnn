@@ -40,7 +40,7 @@ inline float rand01(uint s)
 #define BASE_SCALE     4.f
 #define REFRACTORY      0u       /* dst silent window [ticks]           */
 #define WINDOW_PRE      5u       /* pre spike valid window              */
-#define MAX_SPIKES    128u       /* global budget per kernel pass       */
+#define MAX_SPIKES    2048u       /* global budget per kernel pass       */
 #define CLOCK_INC       1u       /* add per synapse                      */
 
 #define TARGET_RATE_HZ 1000.0f   /* homeostatic set-point               */
@@ -93,59 +93,66 @@ kernel void monte_carlo_traversal(
     const uint tid = gPos.x;
     if (tid >= nSyn) return;
 
-    /* ── shared clock ------------------------------------------------- */
+    /* ── shared clock ------------------------------------------------ */
     threadgroup uint tgNow = 0;
     if (tPos.x == 0)
         tgNow = atomic_load_explicit(clock, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    uint now = tgNow + tPos.x;                       /* unique per thread */
+    uint now = tgNow + tPos.x;                  /* unique per thread */
 
-    /* ── debug: reward-hit counter ----------------------------------- */
+    /* ── debug: reward-hit counter ---------------------------------- */
     if (tPos.x == 0 && passType == PASS_REWARD)
         atomic_fetch_add_explicit(&dbg->rewardHits, 1u, memory_order_relaxed);
 
     SynapsePacked s = syn[tid];
 
-    /* output-layer helper -------------------------------------------- */
+    /* helpers ------------------------------------------------------- */
     bool isOutSyn = (s.dst >= nInput) && (s.dst < nInput + nOutput);
 
-#define ONE_TICK() \
-    if (tid == 0)  \
-        atomic_fetch_add_explicit(clock, CLOCK_INC, memory_order_relaxed)
+#define ONE_TICK()                       \
+    if (tid == 0)                        \
+        atomic_fetch_add_explicit(clock, \
+            CLOCK_INC, memory_order_relaxed)
 
-    /* quick gates ---------------------------------------------------- */
+    //* quick gates ---------------------------------------------------- */
     uint lp = atomic_load_explicit(&lastF[s.src], memory_order_relaxed);
     if (now - lp > WINDOW_PRE) { ONE_TICK(); return; }
 
     uint ld = atomic_load_explicit(&lastF[s.dst], memory_order_relaxed);
-    if (now - ld <= REFRACTORY) { ONE_TICK(); return; }
+    bool dstBlock = (now - ld <= REFRACTORY);
 
-    if (atomic_load_explicit(budget, memory_order_relaxed) == 0u) {
+    /* NEW: disable dst block for outputs in reward mode */
+    if (dstBlock && !(passType == PASS_REWARD && isOutSyn)) {
         ONE_TICK(); return;
     }
 
-    /* spike probability --------------------------------------------- */
+
+    /* ----- spike probability -------------------------------------- */
     float p;
     if (passType == PASS_REWARD) {
-        /* within PASS_REWARD branch */
-        float pRaw  = s.w * exploreScale * 4.0f;          // existing boost
-        float floor = isOutSyn ? 0.50f : 0.0f;            // NEW higher floor
+        float pRaw  = s.w * exploreScale * 4.0f;       // boost
+        float floor = isOutSyn ? 0.50f : 0.0f;         // floor for outputs
         p = clamp(max(pRaw, floor), 0.f, 1.f);
-    } else {
-        p = clamp(s.w * BASE_SCALE, 0.f, 1.f);
+    } else {                                           // PASS_TEACHER
+        p = clamp(s.w * 4.0f, 0.f, 1.f);               // linear ×4
     }
 
     bool fired = (p > rand01(tid ^ now));
 
-    /* global budget race -------------------------------------------- */
+    /* ----- global budget race with 256-spike output reserve ------- */
     if (fired) {
-        uint old = atomic_fetch_sub_explicit(budget, 1u, memory_order_relaxed);
-        if (old == 0u) fired = false;                /* lost race   */
+        constexpr uint OUT_CAP   = 256u;   // reserved for outputs
+        uint old = atomic_fetch_sub_explicit(budget, 1u,
+                                             memory_order_relaxed);
+
+        bool hiddenExceeded = (!isOutSyn && old <= OUT_CAP);
+        if (old == 0u || hiddenExceeded)
+            fired = false;                 // lost the race
     }
 
-    /* plasticity core ----------------------------------------------- */
+    /* ----- plasticity core ---------------------------------------- */
     float dW = fired ? (aLTP * (1.f - s.w))
-                     : (-aLTD * s.w);
+                     : (-aLTD * s.w);          // default LTD
 
     float R    = *reward;
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
@@ -156,25 +163,27 @@ kernel void monte_carlo_traversal(
         atomic_store_explicit(rBarA, newBar, memory_order_relaxed);
     }
 
-    /* homeostatic term ---------------------------------------------- */
+    /* homeostasis --------------------------------------------------- */
     float isi   = float(now - ld);
     float estHz = isi > 0.f ? 1e6f / isi : 0.f;
     dW += ETA_HOME * (TARGET_RATE_HZ - estHz) * s.w;
 
-    /* debug |dW| once per TG ---------------------------------------- */
+    /* debug Δw ------------------------------------------------------ */
     if (tPos.x == 0) {
         uint scaled = uint(fabs(dW) * 1e7f);
         if (passType == PASS_REWARD)
-            atomic_fetch_add_explicit(&dbg->dwReward,  scaled, memory_order_relaxed);
+            atomic_fetch_add_explicit(&dbg->dwReward,  scaled,
+                                      memory_order_relaxed);
         else
-            atomic_fetch_add_explicit(&dbg->dwTeacher, scaled, memory_order_relaxed);
+            atomic_fetch_add_explicit(&dbg->dwTeacher, scaled,
+                                      memory_order_relaxed);
     }
 
-    /* weight update -------------------------------------------------- */
+    /* weight update ------------------------------------------------- */
     s.w = clamp(s.w + dW, wMin, wMax);
     syn[tid] = s;
 
-    /* timestamps ----------------------------------------------------- */
+    /* timestamps ---------------------------------------------------- */
     if (fired) {
         atomic_store_explicit(&lastF[s.src], now, memory_order_relaxed);
         atomic_store_explicit(&lastF[s.dst], now, memory_order_relaxed);
@@ -182,6 +191,7 @@ kernel void monte_carlo_traversal(
 
     ONE_TICK();
 }
+
 
 
 

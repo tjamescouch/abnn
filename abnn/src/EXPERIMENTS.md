@@ -115,3 +115,71 @@ Result
 
 Verdict ✘
 : Hidden activity explodes but outputs remain silent → final gate is not spike probability but the *global budget race* (hidden synapses consume nearly all 512 attempts before output synapses are visited).
+
+-------------------------------------------------------------------------------------------------
+
+* EXP: Reserve 256-spike sub-budget for output synapses in reward mode
+  - Change: in `brain.metal` budget race, hidden synapses cannot consume
+            the last 256 spikes; outputs draw from shared counter as before.
+  - Expect: Avg reward spikes rises to ≥8; dWrew ≥10; EMA-Loss flattens.
+
+
+## 2024-07-05  – MAX_SPIKES 2048, reserve 256 for outputs
+Change
+:  Global budget raised to 2048; hidden synapses blocked once shared
+  counter ≤256.
+
+Result
+:  
+  * ⏱ reward spikes ≈ **510 / pass** (cap behaving).  
+  * **Avg reward spikes at outputs still ≈ 1 / pass** (unchanged).  
+  * `dWrew` occasionally reaches 6, but loss continues drifting ↑.  
+
+Verdict ✘
+: Even with a guaranteed 256-spike allowance, output synapses still
+rarely win the probability race → root cause is not budget starvation
+but firing probability / gating at the *destination* neuron.
+
+
+-------------------------------------------------------------------------------------
+
+* EXP: Disable destination refractory for output neurons during reward phase
+  - Change: skip `dstBlock` check when (PASS_REWARD && isOutSyn).
+  - Expect: Avg reward spikes ≥ 10; dWrew ≥ 20; EMA-Loss stabilises or falls.
+
+
+## 2024-07-05  – skip dst-block for outputs during reward passes
+Change
+: In the quick-gate section, we now bypass  
+  `now – ld <= REFRACTORY` **when** `(passType == PASS_REWARD && isOutSyn)`.
+
+Result
+:  
+  * ⏱ reward spikes ballooned from ≈ 510 → **≈ 1 900** / pass.  
+  * **Avg reward spikes at outputs** jumped to **~7 / pass** (first reward window) – finally more than one!  
+  * `dWrew` reached 35–66 (10× previous max).  
+  * **Teacher-off loss still climbs**; even with more output spikes the overall error rises after each reward window.
+
+Verdict ➖  
+The change finally lets output neurons fire repeatedly in reward mode, and weight updates are substantial. However loss still drifts up, so spike timing is mismatched with the targets (wrong neurons or wrong phase).  We’ve removed the major gating bottlenecks—now the learning rule itself needs tuning.
+
+---
+
+## Next targeted experiment (EXP #9) — increase reward-gain to convert Δloss→reward
+
+**Hypothesis**  
+We now have output spikes, but the reward signal (kGain × delta) is capped at ±0.3, so weight updates per pass can’t overcome LTD and homeostatic drift.  Raising the gain should create a stronger positive reward when loss improves, helping weights move in the right direction.
+
+| Parameter | Current | Test value |
+|-----------|---------|------------|
+| `kGain` (BrainEngine::run_one_pass, reward buffer) | 40.0f | **120.0f** |
+| Reward clamp | ±0.3 | keep |
+
+**Single edit in host code**
+
+```cpp
+constexpr float kGain = 120.0f;   // was 40.0f
+
+----------------------------------------------------------------------------------------------
+
+
