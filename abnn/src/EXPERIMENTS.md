@@ -231,3 +231,62 @@ Stronger reward scales weight updates but still doesn’t translate into loss re
   - Change: in plasticity core, set LTD = aLTD*0.5 when PASS_REWARD.
   - Expect: dWrew remains high; EMA-Loss flatter or decreasing.
 
+------------------------------------------------------------------------------------------------
+
+## 2024-07-05  – Reward gain ×3  (kGain 40 → 120)
+Change
+:  In `BrainEngine::run_one_pass()`, set  
+  `constexpr float kGain = 120.0f`.
+
+Result
+:  
+  * ⏱ reward spikes ≈ 1 800 / pass (unchanged).  
+  * **Avg reward spikes at outputs** ≈ 7 / pass (steady).  
+  * **dWrew** jumped to **60 – 73** (previous max ≈ 37).  
+  * **EMA-Loss** still creeps up after each reward window (0.086 → 0.097).  
+
+Verdict ✘  
+Stronger reward scales weight updates but still doesn’t translate into loss reduction.  The signs/timing of updates are likely wrong—weights may be strengthened on incorrect output neurons.
+
+## 2024-07-05  – Reward gain ×3  (kGain 40 → 120)
+Change
+:  In `BrainEngine::run_one_pass()`, set  
+  `constexpr float kGain = 120.0f`.
+
+Result
+:  
+  * ⏱ reward spikes ≈ 1 800 / pass (unchanged).  
+  * **Avg reward spikes at outputs** ≈ 7 / pass (steady).  
+  * **dWrew** jumped to **60 – 73** (previous max ≈ 37).  
+  * **EMA-Loss** still creeps up after each reward window (0.086 → 0.097).  
+
+Verdict ✘  
+Stronger reward scales weight updates but still doesn’t translate into loss reduction.  The signs/timing of updates are likely wrong—weights may be strengthened on incorrect output neurons.
+
+
+----------------------------------------------------------------------------------------------------
+
+* EXP: Halve LTD during reward passes
+  - Change: in plasticity core, set LTD = aLTD*0.5 when PASS_REWARD.
+  - Expect: dWrew remains high; EMA-Loss flatter or decreasing.
+
+
+
+## 2024-07-05  – Reward-pass LTD × 0.5
+Change
+:  In plasticity core, when `PASS_REWARD` set  
+   `ltd = aLTD * 0.5f`.
+
+Result
+:  
+  * ⏱ reward spikes ≈ 1 850 / pass (unchanged).  
+  * Avg reward spikes at outputs ≈ 7 / pass (unchanged).  
+  * **dWrew** now 32 – 46 (down from 60 – 73).  
+  * EMA-Loss still rises (0.084 → 0.095) though slope is slightly gentler.
+
+Verdict ✘  
+Reducing depression cut update magnitude but did **not** reverse the loss trend, so the issue isn’t simply LTD overpowering reward-potentiation.
+
+-------------------------------------------------------------------------------------------------------
+
+

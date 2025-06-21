@@ -305,9 +305,11 @@ std::vector<bool> BrainEngine::run_one_pass()
         /* reward buffer -------------------------------------------- */
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
         constexpr float kGain = 120.0f;
-        float delta = static_cast<float>(lastLoss_ - loss);
-        float tRate = std::max(teacherRate, 0.05f);
-        float rVal  = std::clamp(kGain * delta / (tRate + 0.02f), -0.3f, 0.3f);
+        float delta = static_cast<float>(lastLoss_ - loss);   // already there
+        float signedR = (delta > 0.f ? +1.f : (delta < 0.f ? -1.f : 0.f));  // NEW
+        float tRate  = std::max(teacherRate, 0.05f);
+        float rVal   = std::clamp(kGain * signedR / (tRate + 0.02f), -0.3f, 0.3f);
+
         *rPtr = rVal;
         brain_->reward_buffer()->didModifyRange(NS::Range(0, sizeof(float)));
 
