@@ -97,3 +97,21 @@ Verdict ✘
 
 
 ----------------------------------------------------------------------------------------------
+
+* EXP: Raise reward-mode output p-floor to 0.50
+  - Change: PASS_REWARD branch sets p = max(pRaw, 0.50) for output synapses.
+  - Expect: Avg reward spikes > 8/pass; dWrew ≥ 10; EMA-Loss stops rising.
+
+## 2024-07-05  –  Reward p-floor raised to 0.50
+Change
+: PASS_REWARD branch now clamps  
+  `p = max(s.w*boost, 0.50)` for output-layer synapses.
+
+Result
+:  
+  * ⏱ avg spikes used (reward) **~470 / pass**  (+8× compared with ~60).  
+  * **Avg reward spikes at outputs still ≈ 1 / pass**.  
+  * `dWrew` ≤ 3; loss still trending up.
+
+Verdict ✘
+: Hidden activity explodes but outputs remain silent → final gate is not spike probability but the *global budget race* (hidden synapses consume nearly all 512 attempts before output synapses are visited).
