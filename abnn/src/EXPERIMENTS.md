@@ -42,3 +42,31 @@ Result
 Verdict ✘
 : Extra hidden activity did not translate into more *output* spikes;
   probability at output synapses is still too low.
+
+----------------------------------------------------------------------------------------------
+
+* EXP: Reward-mode output synapse floor p ≥ 0.15
+  - Change: in `brain.metal` PASS_REWARD branch, set
+            p = max(pRaw, 0.15) for synapses with dst in output layer.
+  - Expect: Avg reward spikes rises from ~1 → ≥8 per pass.
+            dWrew ≥ 10; EMA-Loss stabilises or begins falling.
+
+
+## 2024-07-05  – Reward-mode output p floor 0.15
+Change
+: PASS_REWARD branch now sets  
+  `p = max(s.w * exploreScale * 4, 0.15)` when dst ∈ output layer.
+
+Result
+:  
+  * ⏱ avg spikes used in reward passes ↑ from ~60 → ~68 (≈ +13 %).  
+  * **Avg reward spikes at outputs** stuck at ≈ 1/pass (no improvement).  
+  * `dWrew` ~0; EMA-Loss continues to rise.  
+  → Probability floor raised hidden activity but did **not** make outputs fire.
+
+Verdict ✘
+: Output silence isn’t caused by low pre-synaptic probability alone; another gate blocks output spikes.
+
+
+
+----------------------------------------------------------------------------------------------
