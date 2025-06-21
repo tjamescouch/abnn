@@ -54,6 +54,20 @@ static void build_random_graph(Brain& b)
         }
     }
     std::cout << "X";
+    
+    if (idx == b.n_input() * b.n_output()) {           // after dense section
+        std::vector<float> w(idx);
+        memcpy(w.data(), syn, idx * sizeof(float));
+
+        std::nth_element(w.begin(), w.begin()+idx/100,            w.end());
+        std::nth_element(w.begin(), w.begin()+idx/2,              w.end());
+        std::nth_element(w.begin(), w.begin()+idx*99/100,         w.end());
+
+        std::cout << "weight p01≈" << w[idx/100]
+                  << "  p50≈"       << w[idx/2]
+                  << "  p99≈"       << w[idx*99/100] << '\n';
+    }
+
 
     /* sparse hidden */
     std::uniform_int_distribution<uint32_t> hid(
@@ -205,6 +219,14 @@ std::vector<bool> BrainEngine::run_one_pass()
     brain_->encode_traversal(cb);
     cb->commit();
     cb->waitUntilCompleted();
+
+    static uint64_t used = 0, passes = 0;
+    uint32_t* bud = static_cast<uint32_t*>(brain_->budget_buffer()->contents());
+    used += (kMaxSpikes - *bud);           // spikes this pass
+    if (++passes == 1000) {                // every 1 000 passes
+        std::cout << "⏱ avg spikes used = " << used / 1000.0 << '\n';
+        used = passes = 0;
+    }
 
 
     /* ---------- outputs & debug snapshot --------------------------- */

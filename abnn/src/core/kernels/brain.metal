@@ -37,7 +37,7 @@ inline float rand01(uint s)
 }
 
 /* ------------- build-time knobs --------------------------- */
-#define BASE_SCALE     0.8f      /* p = w² · BASE_SCALE                 */
+#define BASE_SCALE     4.f
 #define REFRACTORY      2u       /* dst silent window [ticks]           */
 #define WINDOW_PRE      5u       /* pre spike valid window              */
 #define MAX_SPIKES    128u       /* global budget per kernel pass       */
@@ -130,7 +130,7 @@ kernel void monte_carlo_traversal(
         float boost = isOutSyn ? (exploreScale * 2.0f) : exploreScale;
         p = clamp(s.w * boost, 0.f, 1.f);           // linear boost
     } else {
-        p = clamp(s.w * s.w * BASE_SCALE, 0.f, 1.f);/* quadratic (teacher) */
+        p = clamp(s.w * BASE_SCALE, 0.f, 1.f);
     }
 
     bool fired = (p > rand01(tid ^ now));
