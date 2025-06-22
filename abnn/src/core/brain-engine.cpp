@@ -104,7 +104,7 @@ BrainEngine::BrainEngine(MTL::Device* dev,
                          uint32_t events)
 : device_(dev->retain()),
   nIn_(nIn), nOut_(nOut), eventsPerPass_(events),
-  spikeWindow_(nOut,0), targetWin_(nOut, 0)
+  spikeWindow_(nOut,0)
 {
     commandQueue_ = device_->newCommandQueue();
     defaultLib_   = device_->newDefaultLibrary();
@@ -181,7 +181,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     static float  teacherRate = 0.0;
     teacherRate = 0.05;//std::max(0.0f, 1.0f - float(passNo) / float(60000));
 
-    const uint32_t passFlag = (teacherRate > 0.05f) ? PASS_TEACHER : PASS_REWARD;
+    const uint32_t passFlag = (teacherRate >= 0.06f) ? PASS_TEACHER : PASS_REWARD;
 
     /* ---------- exploration scale (cooling) ---------------------- */
     static float    exploreScale  = 1.0f;
@@ -256,9 +256,8 @@ std::vector<bool> BrainEngine::run_one_pass()
         }
         loss /= nOut_;
 
-        // Prepare reward pointer and clamp constant
+        // Prepare reward pointer
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
-        constexpr float clampV = 0.05f;
 
         if (!baselineInit) {
             // Initialize EMA baseline on first window
@@ -267,10 +266,12 @@ std::vector<bool> BrainEngine::run_one_pass()
             *rPtr = 0.0f;
         } else {
             // increase EMA responsiveness to reflect recent loss
-            constexpr float baselineAlpha = 0.7f;
+            constexpr float baselineAlpha = 0.5f;
+            double     prevEMA = baselineEMA;
             baselineEMA = (1.0f - baselineAlpha) * baselineEMA + baselineAlpha * loss;
             std::cout << " rawLoss: " << loss << std::endl;
-            double delta = baselineEMA - loss;  // positive => improvement
+            /* use previous EMA so delta reflects *full* improvement */
+            double delta = prevEMA - loss;       // positive = improvement
             float rawReward = static_cast<float>(kGain * delta);
 
 
@@ -302,8 +303,8 @@ std::vector<bool> BrainEngine::run_one_pass()
             }
             varS /= nOut_;  varT /= nOut_;  covST /= nOut_;
 
-            float corr = covST / (std::sqrt(varS*varT) + 1e-6f); // ‑1…1
-            float corrMult = (corr + 1.f) * 0.5f;                // map to 0…1
+            float corr = covST / (std::sqrt(varS*varT) + 1e-6f);   // ‑1…1 true sign
+            float corrMult = std::clamp(corr, -1.f, 1.f);          // keep sign
 
             std::cout << "🔗 corr=" << std::fixed << std::setprecision(3)
                       << corr << "  mult=" << corrMult << std::endl;
@@ -312,7 +313,7 @@ std::vector<bool> BrainEngine::run_one_pass()
             lastNoiseMultiplier = corrMult;
 
             float adjustedReward = rawReward * corrMult;
-            *rPtr = std::clamp(adjustedReward, -0.03f, 0.03f);
+            *rPtr = std::clamp(adjustedReward, -0.12f, 0.12f);  // final clamp
             // ▲ EXP‑12 end ──────────────────────────────────────────────
          }
 

@@ -457,3 +457,49 @@ float varSpike = computeVariance(spikeWindow_);
 float noiseMult = 1.f / (1.f + varSpike / 50.f);
 *rPtr = clamp(kGain * delta / (tRate + 0.02f) * noiseMult, -0.30f, 0.30f);
 ```
+
+
+### Experiment 12b — Re‑energising Reward Mode (BrainEngine v0.24)
+
+> **Context**
+> Reward‑only passes (teacherRate ≤ 0.05) are still producing *dWrew ≈ 0* and no `hits`.  We need a fresh look at our learning rule from a neuro‑physiological standpoint.
+
+#### 1  Spike generation vs. real STDP
+
+* **Current**: Poisson spiking with a per‑tick probability `p = INPUT_RATE_HZ · dt`.  Post‑synaptic firing is treated as a *binary* event.
+* **Issue**: Real STDP weight change ∆w ∝ exp(−∆t/τ) – a *continuous* function of spike lag.  Our “last‑fired within one tick” criterion collapses this into a hard 0/1, flattening the gradient.
+* **Action** ➜ Prototype a *temporal eligibility trace* buffer (e.g. exponential decay per synapse) and accumulate reward on that trace instead of on/off coincidence.
+
+#### 2  Neuromodulatory gating
+
+* **Current**: global scalar reward is written each pass, gated only by `PASS_REWARD`.
+* **Biology**: dopamine bursts are *phasic* and sparse; plasticity is expressed only when reward ∧ eligibility overlap ("three‑factor" rule).
+* **Action** ➜ Add a *reward eligibility flag* (`eligible=1` for ≈200 ms after spike) so reward can retroactively tag synapses.
+
+#### 3  Homeostatic firing set‑point
+
+* **Observation**: Output neurons camp at high firing rates during teacher phase, then collapse in reward phase ⇒ gradient vanishes.
+* **Fix** ➜ Add *intrinsic excitability* term or a running *target firing rate* (e.g. 5 Hz) and penalise deviations to stabilise activity.
+
+#### 4  Exploration noise spectrum
+
+* **Current**: white Bernoulli noise (`exploreScale × U(0,1)`).
+* **Idea**: switch to *pink noise* (1⁄f) so bursts have structure; or use *Ornstein‑Uhlenbeck* process to model membrane noise.
+
+#### 5  Credit‑assignment window
+
+* **Parameter sweep**: extend `WIN_SIZE_` from 500 → 2 000 passes to integrate sparse reward; compare against sliding‑EMA to keep stability.
+
+#### 6  Read‑outs / diagnostics
+
+* Add online plotting of **eligibility trace histogram**, **effective learning‑rate** (|dw| per synapse), and **firing‑rate CV** to verify signal is getting through.
+
+---
+
+**Next steps**
+
+1. Implement eligibility trace buffer (CPU only to start).
+2. Gate reward update with trace × global R.
+3. Run A/B with (trace, no‑trace) using identical seeds; monitor `dWrew` and EMA‑loss.
+
+> *If trace variant shows > 10× dWrew within first 5 k reward passes → promote to Metal kernel.*

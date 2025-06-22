@@ -78,7 +78,6 @@ private:
 
     /* sliding-window loss state --------------------------------------- */
     std::vector<uint32_t> spikeWindow_;   /* counts per output neuron   */
-    std::vector<float> targetWin_;
     
     size_t winPos_{0};
     const size_t WIN_SIZE_ = 500;
