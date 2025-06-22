@@ -78,8 +78,10 @@ private:
 
     /* sliding-window loss state --------------------------------------- */
     std::vector<uint32_t> spikeWindow_;   /* counts per output neuron   */
+    std::vector<float> targetWin_;
+    
     size_t winPos_{0};
-    const size_t WIN_SIZE_ = 1000;
+    const size_t WIN_SIZE_ = 500;
 
     double lastLoss_{0.25};               /* baseline for graded reward */
     RateFilter rateFilter_{ /*τ=*/FILTER_TAU, /*useFIR=*/USE_FIR };

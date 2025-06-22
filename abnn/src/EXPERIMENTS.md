@@ -455,3 +455,4 @@ Implementation
 float varSpike = computeVariance(spikeWindow_);
 float noiseMult = 1.f / (1.f + varSpike / 50.f);
 *rPtr = clamp(kGain * delta / (tRate + 0.02f) * noiseMult, -0.30f, 0.30f);
+```

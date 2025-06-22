@@ -104,7 +104,7 @@ BrainEngine::BrainEngine(MTL::Device* dev,
                          uint32_t events)
 : device_(dev->retain()),
   nIn_(nIn), nOut_(nOut), eventsPerPass_(events),
-  spikeWindow_(nOut,0)
+  spikeWindow_(nOut,0), targetWin_(nOut, 0)
 {
     commandQueue_ = device_->newCommandQueue();
     defaultLib_   = device_->newDefaultLibrary();
@@ -273,37 +273,48 @@ std::vector<bool> BrainEngine::run_one_pass()
             double delta = baselineEMA - loss;  // positive => improvement
             float rawReward = static_cast<float>(kGain * delta);
 
-            // Compute spike count mean and variance over this window
-            float meanSpike = 0.0f;
-            for (uint32_t i = 0; i < nOut_; ++i)
-                meanSpike += spikeWindow_[i];
-            meanSpike /= nOut_;
 
-            float varSpike = 0.0f;
-            for (uint32_t i = 0; i < nOut_; ++i) {
-                float diff = spikeWindow_[i] - meanSpike;
-                varSpike += diff * diff;
+            // ▼ EXP‑12 begin ─────────────────────────────────────────────
+            /* --- accumulate teacher counts over the same window ------ */
+            static std::vector<float> targetWin(nOut_, 0.f);
+            for (uint32_t i = 0; i < nOut_; ++i)
+                targetWin[i] += expected[i];          // teacher ∈ [0,1]
+
+            /* --- compute var/cov ------------------------------------- */
+            float sumS  = 0.f, sumT = 0.f;
+            for (uint32_t i = 0; i < nOut_; ++i){
+                sumS += spikeWindow_[i];
+                sumT += targetWin  [i];
             }
-            varSpike /= nOut_;
+            float meanS = sumS / nOut_;
+            float meanT = sumT / nOut_;
 
-            // Reset spike counts for next window
-            for (uint32_t i = 0; i < nOut_; ++i)
+            float varS = 0.f, varT = 0.f, covST = 0.f;
+            for (uint32_t i = 0; i < nOut_; ++i){
+                float ds = spikeWindow_[i] - meanS;
+                float dt = targetWin  [i] - meanT;
+                varS   += ds * ds;
+                varT   += dt * dt;
+                covST  += ds * dt;
+                /* reset buffers for next window */
                 spikeWindow_[i] = 0;
+                targetWin  [i] = 0;
+            }
+            varS /= nOut_;  varT /= nOut_;  covST /= nOut_;
 
-            // Apply multiplicative noise penalty
-            // strengthen noise penalty
-            constexpr float noiseWeight = 5.0f;
-            float noiseMultiplier = 1.0f / (1.0f + noiseWeight * varSpike);
-            std::cout << "🔉 varSpike=" << varSpike
-                      << " noiseMult=" << noiseMultiplier << std::endl;
+            float corr = covST / (std::sqrt(varS*varT) + 1e-6f); // ‑1…1
+            float corrMult = (corr + 1.f) * 0.5f;                // map to 0…1
 
-            // stash noise stats for summary
-            lastVarSpike = varSpike;
-            lastNoiseMultiplier = noiseMultiplier;
+            std::cout << "🔗 corr=" << std::fixed << std::setprecision(3)
+                      << corr << "  mult=" << corrMult << std::endl;
 
-            float adjustedReward = rawReward * noiseMultiplier;
-            *rPtr = std::clamp(adjustedReward, -clampV, clampV);
-        }
+            lastVarSpike        = varS;      // keep some stats for logger
+            lastNoiseMultiplier = corrMult;
+
+            float adjustedReward = rawReward * corrMult;
+            *rPtr = std::clamp(adjustedReward, -0.03f, 0.03f);
+            // ▲ EXP‑12 end ──────────────────────────────────────────────
+         }
 
         brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
         logger_->accumulate_loss(loss);
