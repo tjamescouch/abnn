@@ -416,3 +416,42 @@ Bigger potentiation increases update magnitude but does not lower loss, confirmi
   - Expect: reward-phase spikes per k ≈ 30–120, dWrew in tens,
     EMA-Loss stops climbing above ≈ 0.20; orange points spread
     up to ~0.8 without collapsing teacher curve.
+    
+    
+    ----------------------------------------------------------------------------------------------
+
+## 2024‑07‑06  –  **EXP 10 results**  (output‑biased exploration v2)
+
+Change (recap)
+: PASS_REWARD  
+  * exploration boost ×8 (was ×4)  
+  * firing floor to outputs 0.80 (was 0.60)  
+  * hidden‑only suppression removed; OUT_CAP remains 2 048
+
+Outcome ― first 50 k passes
+:  
+  * ⏱ reward spikes ≈ **1 900 / pass** (budget hit)  
+  * avg output spikes during reward **6 – 8 / pass**  
+  * **dWrew** 40 – 65  
+  * **EMA‑Loss** dipped to **0.1739** but then plateaued (±0.002)  
+  * Teacher curve intact; reward cloud broader (orange up to ~0.8)  
+
+Verdict ➖  
+Higher output probability finally yields consistent output firing and larger positive `dWrew`, but learning still saturates: loss no longer climbs, yet will not fall below ~0.17.
+
+---
+
+## 2024‑07‑06  –  **EXP 11 – variance‑weighted reward**  (noise penalty)
+
+Hypothesis  
+: Reward should punish noisy output clouds.  We multiply the scalar
+  reward value by `noiseMult = 1 / (1 + varSpike / 50)`, where  
+  `varSpike` = variance of the last 1 000 output‑rate samples.
+
+Implementation  
+: In `BrainEngine::run_one_pass()` right before writing `rPtr`:  
+
+```cpp
+float varSpike = computeVariance(spikeWindow_);
+float noiseMult = 1.f / (1.f + varSpike / 50.f);
+*rPtr = clamp(kGain * delta / (tRate + 0.02f) * noiseMult, -0.30f, 0.30f);

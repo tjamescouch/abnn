@@ -18,6 +18,7 @@
 #include "common.h"
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 
 
 
@@ -234,37 +235,45 @@ std::vector<bool> BrainEngine::run_one_pass()
         logger_->log_samples(expected, smoothRate);
 
     /* ---------- loss, reward & sliding window -------------------- */
-    static double  baselineEMA = 0.0;  // reward baseline
-    static bool    baselineInit = false;
+    static double baselineEMA = 0.0;  // reward baseline
+    // track last-window noise stats
+    static float lastVarSpike = 0.0f;
+    static float lastNoiseMultiplier = 1.0f;
+    static bool   baselineInit = false;
     static uint32_t winPos = 0;
-    // prevent runaway reward gain by using fixed gain
     constexpr float kGain = 15.0f;
 
-    for (uint32_t i = 0; i < nOut_; ++i) spikeWindow_[i] += spikes[i];
+    // Accumulate spikes over the window
+    for (uint32_t i = 0; i < nOut_; ++i)
+        spikeWindow_[i] += spikes[i];
+
     if (++winPos == WIN_SIZE_) {
-        // --- compute MSE loss over the window --------------------
+        // Compute MSE loss over the window
         double loss = 0.0;
         for (uint32_t i = 0; i < nOut_; ++i) {
-            const double e = smoothRate[i] - expected[i];
+            double e = smoothRate[i] - expected[i];
             loss += e * e;
         }
         loss /= nOut_;
 
-        // --- Δ‑loss reward with EMA baseline and multiplicative noise penalty ----
+        // Prepare reward pointer and clamp constant
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
-        constexpr float clampV = 0.02f;         // clamp reward to ±clampV
+        constexpr float clampV = 0.05f;
+
         if (!baselineInit) {
-            // first window: initialize EMA baseline, no reward
+            // Initialize EMA baseline on first window
             baselineEMA = loss;
             baselineInit = true;
             *rPtr = 0.0f;
         } else {
-            // update EMA baseline
-            baselineEMA = 0.90 * baselineEMA + 0.10 * loss;
-            const double delta = baselineEMA - loss;           // positive ⇒ improvement
-            const float rawReward = static_cast<float>(kGain * delta);
+            // increase EMA responsiveness to reflect recent loss
+            constexpr float baselineAlpha = 0.7f;
+            baselineEMA = (1.0f - baselineAlpha) * baselineEMA + baselineAlpha * loss;
+            std::cout << " rawLoss: " << loss << std::endl;
+            double delta = baselineEMA - loss;  // positive => improvement
+            float rawReward = static_cast<float>(kGain * delta);
 
-            // compute noise across output spikes in this window
+            // Compute spike count mean and variance over this window
             float meanSpike = 0.0f;
             for (uint32_t i = 0; i < nOut_; ++i)
                 meanSpike += spikeWindow_[i];
@@ -277,21 +286,27 @@ std::vector<bool> BrainEngine::run_one_pass()
             }
             varSpike /= nOut_;
 
-            // reset spike counts for next window
+            // Reset spike counts for next window
             for (uint32_t i = 0; i < nOut_; ++i)
                 spikeWindow_[i] = 0;
 
-            // multiplicative noise factor (higher variance ⇒ stronger penalty)
-            constexpr float noiseWeight = 0.5f; // tune this weight
+            // Apply multiplicative noise penalty
+            // strengthen noise penalty
+            constexpr float noiseWeight = 5.0f;
             float noiseMultiplier = 1.0f / (1.0f + noiseWeight * varSpike);
+            std::cout << "🔉 varSpike=" << varSpike
+                      << " noiseMult=" << noiseMultiplier << std::endl;
 
-            // apply noise multiplier to reward
-            const float adjustedReward = rawReward * noiseMultiplier;
+            // stash noise stats for summary
+            lastVarSpike = varSpike;
+            lastNoiseMultiplier = noiseMultiplier;
+
+            float adjustedReward = rawReward * noiseMultiplier;
             *rPtr = std::clamp(adjustedReward, -clampV, clampV);
         }
-        brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
 
-        logger_->accumulate_loss(loss);   // <‑‑ restored
+        brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
+        logger_->accumulate_loss(loss);
         winPos = 0;
     }
 
@@ -307,7 +322,10 @@ std::vector<bool> BrainEngine::run_one_pass()
                   << "\n✨ EMA-Loss: "  << std::fixed << std::setprecision(6) << baselineEMA
                   << " 🏷 tRate=" << teacherRate
                   << " 🏷 kGain=" << kGain
-                  << " 🔎 explore="  << exploreScale << std::endl;
+                  << " 🔎 explore="  << exploreScale
+                  << " 🔉 var=" << lastVarSpike
+                  << " mult=" << lastNoiseMultiplier
+                  << std::endl;
         accTeach = accRew = summaryCtr = 0;
     }
 
