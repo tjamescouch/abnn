@@ -44,46 +44,53 @@ inline double max(double x, double y) {
 static void build_random_graph(Brain& b)
 {
     static std::mt19937 gen(1);
-    static std::uniform_real_distribution<float> wIn(0.8f,0.9f), wHH(0.1f,0.2f);
+    // input→output weights
+    static std::uniform_real_distribution<float> wIn(0.8f, 0.9f);
+    // hidden→hidden weights
+    static std::uniform_real_distribution<float> wHH(0.1f, 0.2f);
+    // uniform [0,1) for all our probability tests
+    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
 
     auto* syn = reinterpret_cast<SynapsePacked*>(b.synapse_buffer()->contents());
-    uint64_t idx=0,max=b.n_syn();
+    uint64_t idx = 0, max = b.n_syn();
 
-    /* dense input→output */
-    for(uint32_t i=0;i<b.n_input() && idx<max;++i) {
+    // 1) Fully connect inputs→outputs
+    for (uint32_t i = 0; i < b.n_input() && idx < max; ++i) {
         std::cout << ".";
-        for(uint32_t o=0;o<b.n_output() && idx<max;++o) {
-            syn[idx++] = { i, b.n_input()+o, wIn(gen), 0.f };
+        for (uint32_t o = 0; o < b.n_output() && idx < max; ++o) {
+            syn[idx++] = { i, b.n_input() + o, wIn(gen), 0.f };
         }
     }
-    std::cout << "X";
-    
-    if (idx == b.n_input() * b.n_output()) {           // after dense section
-        std::vector<float> w(idx);
-        memcpy(w.data(), syn, idx * sizeof(float));
+    std::cout << "X\n";
 
-        std::nth_element(w.begin(), w.begin()+idx/100,            w.end());
-        std::nth_element(w.begin(), w.begin()+idx/2,              w.end());
-        std::nth_element(w.begin(), w.begin()+idx*99/100,         w.end());
-
-        std::cout << "weight p01≈" << w[idx/100]
-                  << "  p50≈"       << w[idx/2]
-                  << "  p99≈"       << w[idx*99/100] << '\n';
+    // 2) Position all hidden neurons on [0,1]
+    const uint32_t hidStart = b.n_input() + b.n_output();
+    const uint32_t hidCount = b.n_neuron() - hidStart;
+    std::vector<float> position(hidCount);
+    for (uint32_t h = 0; h < hidCount; ++h) {
+        position[h] = float(h) / float(hidCount - 1);
     }
 
+    // 3) Now fill remaining synapses among hidden units,
+    //    but accept each with probability ∝ 1/(d²+1)
+    while (idx < max) {
+        // pick two hidden neurons at random
+        uint32_t pre  = hidStart + (gen() % hidCount);
+        uint32_t post = hidStart + (gen() % hidCount);
 
-    /* sparse hidden */
-    std::uniform_int_distribution<uint32_t> hid(
-        b.n_input()+b.n_output(), b.n_neuron()-1);
+        // compute inverse‐square distance
+        float d = position[pre - hidStart] - position[post - hidStart];
+        float p = 1.0f / (d*d + 1.0f);
 
-    while(idx<max) {
-        if (idx % 1000000 == 0)
-            std::cout << 100 * idx / max << "%" << std::endl;
-        syn[idx++] = { hid(gen), hid(gen), wHH(gen), 0.f };
+        if (uni(gen) < p) {
+            syn[idx++] = { pre, post, wHH(gen), 0.f };
+        }
+        // else: reject and try again
     }
 
-    b.synapse_buffer()->didModifyRange(NS::Range(0,max*sizeof(SynapsePacked)));
+    b.synapse_buffer()->didModifyRange(NS::Range(0, max * sizeof(SynapsePacked)));
 }
+
 
 /* ctor / dtor ---------------------------------------------------------- */
 BrainEngine::BrainEngine(MTL::Device* dev,
@@ -165,7 +172,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     /* ---------- teacher‑rate curriculum -------------------------- */
     static uint64_t passNo = 0;
     ++passNo;
-    static float  teacherRate = 1.0;
+    static float  teacherRate = 0.0;
     teacherRate = std::max(0.0f, 1.0f - float(passNo) / float(60000));
 
     const uint32_t passFlag = (teacherRate > 0.05f) ? PASS_TEACHER : PASS_REWARD;
@@ -180,11 +187,11 @@ std::vector<bool> BrainEngine::run_one_pass()
     }
 
     /* ---------- teacher forcing ---------------------------------- */
-    //for (uint32_t o = 0; o < nOut_; ++o) {
-    //    const float p = expected[o] * teacherRate;
-    //    if (uni(rng) < p && (now - lf[nIn_ + o] > 1))
-    //        lf[nIn_ + o] = now;
-   // }
+    for (uint32_t o = 0; o < nOut_; ++o) {
+        const float p = expected[o] * teacherRate;
+        if (uni(rng) < p && (now - lf[nIn_ + o] > 1))
+            lf[nIn_ + o] = now;
+    }
 
     /* ---------- GPU traversal ------------------------------------ */
     auto cb = commandQueue_->commandBuffer();
