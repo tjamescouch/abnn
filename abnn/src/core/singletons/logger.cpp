@@ -2,10 +2,14 @@
 #include <filesystem>
 #include <iostream>
 #include <numeric>
+#include <chrono>
+#include "constants.h"
 
 namespace fs = std::filesystem;
 const std::string filename      = "abnn_pass_in_progress.m";
 const std::string finalFilename = "abnn_pass.m";
+
+static auto tPrev = std::chrono::steady_clock::now();
 
 /* ctor: open session file, write header */
 Logger::Logger(int nIn, int nOut)
@@ -59,44 +63,52 @@ void Logger::log_samples(const std::vector<float>& in,
 /* loss EMA --------------------------------------------------------------- */
 void Logger::accumulate_loss(double loss)
 {
+    static auto t = std::chrono::steady_clock::now();
+    auto batchMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(t - tPrev).count();
+    static auto tPrev = t;
+    
+    
     if(step_==0) ema_ = loss;
     else         ema_ = beta_*ema_ + (1.0-beta_)*loss;
     ++step_;
 
     std::setprecision(5);
-    std::cout << "✨ EMA-Loss: " << ema_ << " ❌ Raw loss: " << loss << std::endl;
+    std::cout << "✨ EMA-Loss: " << ema_ << " ❌ Raw loss: " << loss << " 📏 batch size " << EVENTS_PER_PASS << " 🕒 time [s]= " << batchMs / 1000.0f << " ⚡ Rate " << 1000.0f * EVENTS_PER_PASS / batchMs << std::endl;
     
     if(step_ % 10 == 0) flush();
 }
 
 void Logger::flush()
 {
+    /* -------------------- original rotate / reopen ---------------- */
     mat_.flush();
     mat_.close();
-    
-    fs::path p = fs::current_path() / filename;
-    fs::path finalPath =  fs::current_path() / finalFilename;
-    
+
+    fs::path p         = fs::current_path() / filename;
+    fs::path finalPath = fs::current_path() / finalFilename;
+
     if (fs::exists(p)) {
         try {
-            // Remove old backup if it exists
-            if (fs::exists(finalPath)) {
+            if (fs::exists(finalPath))
                 fs::remove(finalPath);
-            }
-            
-            // Move current file to backup
+
             fs::rename(p, finalFilename);
-            std::cout << "📁 Moved existing file to " << finalPath.filename() << '\n';
+            std::cout << "📁 Moved existing file to "
+                      << finalPath.filename() << '\n';
         }
         catch (const fs::filesystem_error& ex) {
-            std::cerr << "⚠️  Warning: Could not backup existing file: " << ex.what() << '\n';
-            // Continue anyway - will truncate the existing file
+            std::cerr << "⚠️  Warning: Could not backup existing file: "
+                      << ex.what() << '\n';
         }
     }
-    
+
     mat_.open(p, std::ios::trunc);
     if (!mat_)
         std::cerr << "❌ cannot open " << p << '\n';
     else
         mat_ << "% ABNN animated session\n";
+
+
 }
+

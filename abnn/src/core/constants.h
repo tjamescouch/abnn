@@ -4,7 +4,7 @@
 #define NUM_HIDDEN 5'000'000
 #define NUM_SYN    1'000'000'000
 
-#define INPUT_SIN_WAVE_FREQUENCY 0.5
+#define INPUT_SIN_WAVE_FREQUENCY 2
 
 #define INPUT_RATE_HZ 1000
 #define PEAK_DECAY 0.999f         // how quickly old peaks fade

@@ -340,3 +340,9 @@ Bigger potentiation increases update magnitude but does not lower loss, confirmi
             sets signedR = +1, –1, or 0.
   - Expect: dWrew becomes sparse but directional; EMA-Loss flattens or drops.
 
+
+
+* EXP: Random phase offset every 1 000 passes
+  - Change: StimulusProvider adds φ ∈ [0,2π) to input sine wave once per 1k passes.
+  - Expect: Output targets span full sine cycle; reward-phase spikes align more often,
+            so reward sign = +1 occurs more frequently; EMA-Loss levels off or drops.

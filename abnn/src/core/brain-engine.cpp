@@ -169,19 +169,17 @@ std::vector<bool> BrainEngine::run_one_pass()
     static uint64_t  block   = 0;
     static uint64_t  inBlock = 0;
 
-    /* target value for this block */
-    float target;
-    switch (block) {
-        case 0:  target = 1.0f; break;          // warm-up
-        case 1:  target = 0.0f; break;
-        case 2:  target = 1.0f; break;
-        case 3:  target = 0.0f; break;
-        case 4:  target = 0.5f; break;
-        default: target = ((inBlock % 5000) < 1000) ? 0.5f : 0.0f; break;
-    }
+    /* --- teacher-rate curriculum ------------------------------------ */
+    static uint64_t passNo = 0;
+    ++passNo;
 
-    /* never raise the current value — only lower it when target is lower */
-    teacherRate = std::min(teacherRate, target);
+    if      (passNo <= 5000)   teacherRate = 1.0f;   // full guidance
+    else if (passNo <= 6000)   teacherRate = 0.8f;
+    else if (passNo <= 7000)   teacherRate = 0.6f;
+    else if (passNo <= 8000)   teacherRate = 0.4f;
+    else if (passNo <= 9000)   teacherRate = 0.2f;
+    else                       teacherRate = 0.05f;  // reward-only regime
+
 
     /* advance block counters (unchanged) */
     if (++inBlock == ((block <= 2) ? 1000 : (block == 3 ? 2000 : 2000))) {
@@ -291,6 +289,13 @@ std::vector<bool> BrainEngine::run_one_pass()
         rate[i] = (1 - alpha) * rate[i] + alpha * (spikes[i] ? 1.f : 0.f);
 
     auto smoothRate = rateFilter_.process(rate, dT_SEC);
+    
+    if (passFlag == PASS_TEACHER && step % 200 == 0) {
+        float rawPeak  = *std::max_element(rate.begin(), rate.end());
+        std::cout << "[debug] rawPeak=" << rawPeak
+                  << " maxObserved=" << maxObserved << '\n';
+    }
+
 
     for (auto r : smoothRate) maxObserved = std::max(maxObserved, r);
     maxObserved *= PEAK_DECAY;

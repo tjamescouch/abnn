@@ -22,40 +22,39 @@ FunctionalDataset::FunctionalDataset(uint32_t nInput,
 {
 }
 
-/* advance phase and return new inputvector */
+/* advance phase and return new input vector ------------------------- */
 std::vector<float> FunctionalDataset::nextInput()
 {
-    std::vector<float> v(nInput_);
-    
-    static std::mt19937_64 rng{std::random_device{}()};
+    constexpr uint32_t SWEEP_LEN = 4000;      // passes for 0 → 2π sweep
     static uint64_t passCtr = 0;
-    
-    /* advance phase: phase = phase + f * dt  (wrap at 1.0) */
-    phase_ += fHz_ * dt_;
-    if (phase_ > 1.0) phase_ -= 1.0;
-    tSec_  += dt_;
-    
-    
-    if (++passCtr % 1000 == 0)         // new phase every 1k passes
-        phase_ = std::uniform_real_distribution<float>(0.f, 2*M_PI)(rng);
 
+    /* ---- deterministically sweep phase --------------------------- */
+    phase_ = (4.0 * M_PI * (passCtr % SWEEP_LEN)) / double(SWEEP_LEN);
+
+    /* ---- (optional) stochastic jump every 1k passes --------------
+    static std::mt19937_64 rng{std::random_device{}()};
+    if ((passCtr % 1000) == 0)
+        phase_ = std::uniform_real_distribution<double>(0.0, 2.0 * M_PI)(rng);
+    ---------------------------------------------------------------- */
+
+    ++passCtr;
+
+    /* generate input vector --------------------------------------- */
+    std::vector<float> v(nInput_);
     for (uint32_t i = 0; i < nInput_; ++i) {
-        double x = static_cast<double>(i) / nInput_;           /* 0‒1 */
-        float s = funcInput_((float)(2.0 * M_PI * (x + phase_)));
-        v[i] = s;
+        double x = double(i) / nInput_;                // 0‒1 position
+        v[i] = funcInput_(float(2.0 * M_PI * x + phase_));
     }
     return v;
 }
 
-
+/* return expected output vector ------------------------------------ */
 std::vector<float> FunctionalDataset::nextExpected()
 {
     std::vector<float> v(nOutput_);
-
     for (uint32_t i = 0; i < nOutput_; ++i) {
-        double x = static_cast<double>(i) / nOutput_;           /* 0‒1 */
-        double s = funcExpected_(2.0 * M_PI * (x + phase_));
-        v[i] = s;
+        double x = double(i) / nOutput_;
+        v[i] = funcExpected_(float(2.0 * M_PI * x + phase_));
     }
     return v;
 }
