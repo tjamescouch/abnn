@@ -51,7 +51,8 @@ inline float rand01(uint s)
 #define NUM_INPUTS  256 //FIXME - pass these in they are currently duplicated
 #define NUM_OUTPUTS 256
 
-
+#define OUT_CAP        2048u
+#define EXPL_FLOOR_OUT 0.60f
 
 /* ===================================================================== *
    monte_carlo_traversal
@@ -130,18 +131,18 @@ kernel void monte_carlo_traversal(
     /* ----- spike probability -------------------------------------- */
     float p;
     if (passType == PASS_REWARD) {
-        float pRaw  = s.w * exploreScale * 4.0f;       // boost
-        float floor = isOutSyn ? 0.50f : 0.0f;         // floor for outputs
+        float pRaw  = s.w * exploreScale * 4.0f;
+        float floor = isOutSyn ? EXPL_FLOOR_OUT : 0.0f;   // raise floor for outputs
         p = clamp(max(pRaw, floor), 0.f, 1.f);
     } else {                                           // PASS_TEACHER
         p = clamp(s.w * 4.0f, 0.f, 1.f);               // linear ×4
     }
 
     bool fired = (p > rand01(tid ^ now));
+    if (!isOutSyn) fired = false;
 
     /* ----- global budget race with 256-spike output reserve ------- */
     if (fired) {
-        constexpr uint OUT_CAP   = 256u;   // reserved for outputs
         uint old = atomic_fetch_sub_explicit(budget, 1u,
                                              memory_order_relaxed);
 
