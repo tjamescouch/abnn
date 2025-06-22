@@ -321,7 +321,7 @@ std::vector<bool> BrainEngine::run_one_pass()
 
         /* reward buffer -------------------------------------------- */
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
-        constexpr float kGain = 160.0f;
+        constexpr float kGain = 120.0f;
 
         float tRate  = std::max(teacherRate, 0.05f);
         float rVal   = std::clamp(kGain * signedR / (tRate + 0.02f), -0.3f, 0.3f);
