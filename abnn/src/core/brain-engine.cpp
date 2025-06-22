@@ -165,20 +165,22 @@ std::vector<bool> BrainEngine::run_one_pass()
     static float     exploreScale = 1.f;    // starts strong, will cool
     static uint64_t  rewardPasses = 0;        // counts reward-only passes
 
-    static float     teacherRate = 1.0f;
     static uint64_t  block   = 0;
     static uint64_t  inBlock = 0;
 
     /* --- teacher-rate curriculum ------------------------------------ */
-    static uint64_t passNo = 0;
-    ++passNo;
+    static uint64_t passNo = 0;       ++passNo;
+    static float    teacherRate = 1.f;
 
-    if (passNo <= 20'000) teacherRate = 1.0f;
-    else if (passNo <= 25'000) teacherRate = 0.8f;
-    else if (passNo <= 4000)   teacherRate = 0.3f;
-    else                       teacherRate = 0.05f;  // reward only
-    
+    if      (passNo <= 10'000) teacherRate = 1.0f;
+    else if (passNo <= 15'000) teacherRate = 0.8f;
+    else if (passNo <= 20'000) teacherRate = 0.6f;
+    else if (passNo <= 25'000) teacherRate = 0.4f;
+    else if (passNo <= 30'000) teacherRate = 0.2f;
+    else                       teacherRate = 0.05f;   // reward-only
 
+    /* never let it dip below the reward floor */
+    teacherRate = std::max(teacherRate, 0.05f);
 
     /* advance block counters (unchanged) */
     if (++inBlock == ((block <= 2) ? 1000 : (block == 3 ? 2000 : 2000))) {
@@ -190,9 +192,10 @@ std::vector<bool> BrainEngine::run_one_pass()
     if (passFlag == PASS_REWARD)
         ++rewardPasses;
 
-    const float kExploreFloor = 0.30f;    // new constant
-    if (rewardPasses > 20000 && exploreScale > kExploreFloor)
-            exploreScale = std::max(kExploreFloor, exploreScale * 0.99997f);
+    if (passFlag == PASS_REWARD) {
+        ++rewardPasses;
+        exploreScale = std::max(0.30f, exploreScale * 0.99997f);
+    }
 
 
     /* ---------- teacher forcing ------------------------------------ */
@@ -236,13 +239,6 @@ std::vector<bool> BrainEngine::run_one_pass()
         bool tgt = (expected[o] > 0.5f);
         if (spikes[o] && tgt)  match++;
         else if (spikes[o] && !tgt) wrong++;
-    }
-
-    float signedR = 0.f;
-    if (match + wrong > 0) {
-        float purity = float(match) / (match + wrong);
-        if      (purity >= 0.70f) signedR = +1.f;
-        else if (purity <= 0.30f) signedR = -1.f;
     }
 
 
@@ -323,18 +319,14 @@ std::vector<bool> BrainEngine::run_one_pass()
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
         constexpr float kGain = 120.0f;
 
-        float tRate  = std::max(teacherRate, 0.05f);
-        float rVal   = std::clamp(kGain * signedR / (tRate + 0.02f), -0.3f, 0.3f);
-        
-        std::cout << "reward sign=" << signedR
-                  << " match=" << match << " wrong=" << wrong
-                  << " rVal=" << rVal << '\n';
-
+        double deltaLoss = lastLoss_ - loss;          // positive ⇒ improvement
+        float  tRate     = std::max(teacherRate, 0.05f);
+        float  rawR      = static_cast<float>(kGain * deltaLoss / (tRate + 0.02f));
+        float  rVal      = std::clamp(rawR, -0.12f, 0.12f);
 
         *rPtr = rVal;
-        brain_->reward_buffer()->didModifyRange(NS::Range(0, sizeof(float)));
+        brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
 
-        lastLoss_ = loss;
         logger_->accumulate_loss(loss);
 
         bestLoss = std::min(bestLoss, loss);
