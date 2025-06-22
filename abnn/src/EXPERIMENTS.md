@@ -179,6 +179,7 @@ We now have output spikes, but the reward signal (kGain × delta) is capped at �
 
 ```cpp
 constexpr float kGain = 120.0f;   // was 40.0f
+```
 
 ----------------------------------------------------------------------------------------------
 
@@ -197,7 +198,7 @@ We now have output spikes, but the reward signal (kGain × delta) is capped at �
 
 ```cpp
 constexpr float kGain = 120.0f;   // was 40.0f
-
+```
 
 
 * EXP: Triple reward gain (kGain 40 → 120)
@@ -418,7 +419,7 @@ Bigger potentiation increases update magnitude but does not lower loss, confirmi
     up to ~0.8 without collapsing teacher curve.
     
     
-    ----------------------------------------------------------------------------------------------
+----------------------------------------------------------------------------------------------
 
 ## 2024‑07‑06  –  **EXP 10 results**  (output‑biased exploration v2)
 
