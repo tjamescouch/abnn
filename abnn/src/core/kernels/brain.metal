@@ -38,8 +38,7 @@ inline float rand01(uint s)
 
 /* ------------- build-time knobs --------------------------- */
 #define BASE_SCALE     2.f
-#define REFRACTORY      0u       /* dst silent window [ticks]           */
-#define WINDOW_PRE      5u       /* pre spike valid window              */
+#define REFRACTORY      1u       /* dst silent window [ticks]           */
 #define MAX_SPIKES    2048u       /* global budget per kernel pass       */
 #define CLOCK_INC       1u       /* add per synapse                      */
 
@@ -70,7 +69,7 @@ inline float rand01(uint s)
 kernel void monte_carlo_traversal(
     device       SynapsePacked* syn   [[ buffer(0) ]],
     device atomic_uint*  lastF        [[ buffer(1) ]],
-    device atomic_uint*  lastV        [[ buffer(2) ]],          /* unused */
+    device atomic_uint*  lastV        [[ buffer(2) ]],          /* per-neuron spike count buffer */
     device atomic_uint*  clock        [[ buffer(3) ]],
     constant uint&       nSyn         [[ buffer(4) ]],
     constant uint&       tau_vis      [[ buffer(5) ]],
@@ -118,8 +117,6 @@ kernel void monte_carlo_traversal(
             CLOCK_INC, memory_order_relaxed)
 
     //* quick gates ---------------------------------------------------- */
-    uint lp = atomic_load_explicit(&lastF[s.src], memory_order_relaxed);
-    if (now - lp > WINDOW_PRE) { ONE_TICK(); return; }
 
     uint ld = atomic_load_explicit(&lastF[s.dst], memory_order_relaxed);
     bool dstBlock = (now - ld <= REFRACTORY);
@@ -195,6 +192,12 @@ kernel void monte_carlo_traversal(
     /* weight update ------------------------------------------------- */
     s.w = clamp(s.w + dW, wMin, wMax);
     syn[tid] = s;
+
+    // update per-neuron spike count
+    if (fired) {
+        atomic_fetch_add_explicit(&lastV[s.src], 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&lastV[s.dst], 1u, memory_order_relaxed);
+    }
 
     /* timestamps ---------------------------------------------------- */
     if (fired) {

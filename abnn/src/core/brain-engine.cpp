@@ -9,6 +9,7 @@
 #include <mach-o/dyld.h>
 #include <limits.h>
 #include <numeric>
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <iostream>
@@ -207,6 +208,12 @@ std::vector<bool> BrainEngine::run_one_pass()
     /* ---------- outputs & debug snapshot ------------------------- */
     const auto  spikes = brain_->read_outputs();
     const DBG_OUT d    = brain_->read_debug_outputs();
+    if (passNo % 100 == 0) {
+        std::cout << "hits=" << d.rewardHits
+                  << "  dWteach=" << d.dwTeacher * 1e-6
+                  << "  dWrew="   << d.dwReward * 1e-6
+                  << std::endl;
+    }
 
     /* ---------- smooth instantaneous firing rates ---------------- */
     static std::vector<float> rate(nOut_, 0.f);
@@ -227,6 +234,8 @@ std::vector<bool> BrainEngine::run_one_pass()
     static double  baselineEMA = 0.0;  // reward baseline
     static bool    baselineInit = false;
     static uint32_t winPos = 0;
+    // prevent runaway reward gain by using fixed gain
+    constexpr float kGain = 15.0f;
 
     for (uint32_t i = 0; i < nOut_; ++i) spikeWindow_[i] += spikes[i];
     if (++winPos == WIN_SIZE_) {
@@ -240,16 +249,17 @@ std::vector<bool> BrainEngine::run_one_pass()
 
         // --- Δ‑loss reward with EMA baseline ---------------------
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
-        constexpr float kGain   = 15.f;   // ⇦ 7× weaker
+        
         constexpr float clampV = 0.02f;   // ⇦ 4× tighter
         if (!baselineInit) {              // first window → prime EMA, no reward
             baselineEMA  = loss;
             baselineInit = true;
             *rPtr = 0.f;
         } else {
-            baselineEMA  = 0.98 * baselineEMA + 0.02 * loss;
+            // slow down baseline EMA to reduce noise
+            baselineEMA = 0.995 * baselineEMA + 0.005 * loss;
             const double delta = baselineEMA - loss;        // positive ⇒ better
-            const float  rawR  = static_cast<float>(kGain * delta / (teacherRate + 0.02f));
+            const float  rawR  = static_cast<float>(kGain * delta);
             *rPtr = std::clamp(rawR, -clampV, clampV);
         }
         brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
@@ -263,12 +273,13 @@ std::vector<bool> BrainEngine::run_one_pass()
     static double   accTeach   = 0.0, accRew = 0.0;
     if (passFlag == PASS_TEACHER) accTeach += d.dwTeacher * 1e-6;
     else                          accRew   += d.dwReward  * 1e-6;
-    if (++summaryCtr == 1'000) {
+    if (++summaryCtr == 100) {
         std::cout << "♥ dwTeach=" << accTeach
                   << "  dwRew="   << accRew
                   << "  rHits="   << d.rewardHits
                   << "\n✨ EMA-Loss: "  << std::fixed << std::setprecision(6) << baselineEMA
                   << " 🏷 tRate=" << teacherRate
+                  << " 🏷 kGain=" << kGain
                   << " 🔎 explore="  << exploreScale << std::endl;
         accTeach = accRew = summaryCtr = 0;
     }
