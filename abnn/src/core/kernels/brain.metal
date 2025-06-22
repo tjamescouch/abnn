@@ -43,7 +43,9 @@ inline float rand01(uint s)
 #define CLOCK_INC       1u       /* add per synapse                      */
 
 #define TARGET_RATE_HZ 1000.0f   /* homeostatic set-point               */
-#define ETA_HOME      1.0e-6f    /* homeostasis learning rate           */
+#define HOME_WINDOW_MS    100.0f    // sliding window length in milliseconds
+#define TARGET_COUNT      (TARGET_RATE_HZ * HOME_WINDOW_MS * 1e-3f)
+#define ETA_HOME      1.0e-4f    /* homeostasis learning rate           */
 #define ETA_REWARD    3.0e-1f    /* reward modulation scale             */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
     
@@ -174,9 +176,12 @@ kernel void monte_carlo_traversal(
     }
 
     /* homeostasis --------------------------------------------------- */
-    float isi   = float(now - ld);
-    float estHz = isi > 0.f ? 1e6f / isi : 0.f;
-    dW += ETA_HOME * (TARGET_RATE_HZ - estHz) * s.w;
+    /* homeostasis: frequency-based sliding window */
+    uint preCount  = atomic_load_explicit(&lastV[s.src],  memory_order_relaxed);
+    uint postCount = atomic_load_explicit(&lastV[s.dst],  memory_order_relaxed);
+    float avgCount = 0.5f * (float(preCount) + float(postCount));
+    float relErr   = (TARGET_COUNT - avgCount) / TARGET_COUNT;
+    dW += ETA_HOME * relErr * s.w;
 
     /* debug Δw ------------------------------------------------------ */
     if (tPos.x == 0) {
@@ -220,6 +225,9 @@ kernel void renormalise_clock_and_times(
     uint tid [[thread_position_in_grid]])
 {
     uint base = atomic_load_explicit(clk, memory_order_relaxed);
-    if (tid < nNeur) atomic_fetch_sub_explicit(&lastF[tid], base, memory_order_relaxed);
+    if (tid < nNeur) {
+        atomic_fetch_sub_explicit(&lastF[tid], base, memory_order_relaxed);
+        atomic_store_explicit(&lastVis[tid], 0u,     memory_order_relaxed);
+    }
     if (tid == 0) atomic_store_explicit(clk, 0u, memory_order_relaxed);
 }
