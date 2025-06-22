@@ -37,7 +37,7 @@ inline float rand01(uint s)
 }
 
 /* ------------- build-time knobs --------------------------- */
-#define BASE_SCALE     4.f
+#define BASE_SCALE     2.f
 #define REFRACTORY      0u       /* dst silent window [ticks]           */
 #define WINDOW_PRE      5u       /* pre spike valid window              */
 #define MAX_SPIKES    2048u       /* global budget per kernel pass       */
@@ -45,14 +45,14 @@ inline float rand01(uint s)
 
 #define TARGET_RATE_HZ 1000.0f   /* homeostatic set-point               */
 #define ETA_HOME      1.0e-6f    /* homeostasis learning rate           */
-#define ETA_REWARD    1.0e-3f    /* reward modulation scale             */
+#define ETA_REWARD    3.0e-1f    /* reward modulation scale             */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
     
 #define NUM_INPUTS  256 //FIXME - pass these in they are currently duplicated
 #define NUM_OUTPUTS 256
 
 #define OUT_CAP        2048u
-#define EXPL_FLOOR_OUT 0.60f
+#define EXPL_FLOOR_OUT 0.80f
 
 /* ===================================================================== *
    monte_carlo_traversal
@@ -93,7 +93,7 @@ kernel void monte_carlo_traversal(
 {
     const uint tid = gPos.x;
     if (tid >= nSyn) return;
-
+    
     /* ── shared clock ------------------------------------------------ */
     threadgroup uint tgNow = 0;
     if (tPos.x == 0)
@@ -133,11 +133,11 @@ kernel void monte_carlo_traversal(
     /* ----- spike probability -------------------------------------- */
     float p;
     if (passType == PASS_REWARD) {
-        float pRaw  = s.w * exploreScale * 4.0f;
+        float pRaw  = s.w * exploreScale * 8.0f;
         float floor = fromOutNeuron ? EXPL_FLOOR_OUT /* 0.60 */ : 0.0f;
         p = clamp(max(pRaw, floor), 0.f, 1.f);
     } else {                                           // PASS_TEACHER
-        p = clamp(s.w * 4.0f, 0.f, 1.f);               // linear ×4
+        p = clamp(s.w * s.w * 1.3f, 0.f, 1.f);
     }
 
     bool fired = (p > rand01(tid ^ now));
@@ -165,7 +165,7 @@ kernel void monte_carlo_traversal(
     float dW = fired ? (aLTP * (1.f - s.w))
                      : (-ltd * s.w);
 
-
+    dW = clamp(dW, -0.05f, 0.05f);
 
     float R    = *reward;
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);

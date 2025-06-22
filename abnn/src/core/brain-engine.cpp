@@ -173,12 +173,11 @@ std::vector<bool> BrainEngine::run_one_pass()
     static uint64_t passNo = 0;
     ++passNo;
 
-    if      (passNo <= 5000)   teacherRate = 1.0f;   // full guidance
-    else if (passNo <= 6000)   teacherRate = 0.8f;
-    else if (passNo <= 7000)   teacherRate = 0.6f;
-    else if (passNo <= 8000)   teacherRate = 0.4f;
-    else if (passNo <= 9000)   teacherRate = 0.2f;
-    else                       teacherRate = 0.05f;  // reward-only regime
+    if (passNo <= 20'000) teacherRate = 1.0f;
+    else if (passNo <= 25'000) teacherRate = 0.8f;
+    else if (passNo <= 4000)   teacherRate = 0.3f;
+    else                       teacherRate = 0.05f;  // reward only
+    
 
 
     /* advance block counters (unchanged) */
@@ -322,7 +321,7 @@ std::vector<bool> BrainEngine::run_one_pass()
 
         /* reward buffer -------------------------------------------- */
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
-        constexpr float kGain = 120.0f;
+        constexpr float kGain = 160.0f;
 
         float tRate  = std::max(teacherRate, 0.05f);
         float rVal   = std::clamp(kGain * signedR / (tRate + 0.02f), -0.3f, 0.3f);
@@ -350,6 +349,11 @@ std::vector<bool> BrainEngine::run_one_pass()
 
     if (passFlag == PASS_REWARD) {
         rewardSpikesTotal += std::count(spikes.begin(), spikes.end(), true);
+        
+        if ((rewardStep % 100) == 0)
+            std::cout << "[dbg] rewardSpikes=" << rewardSpikesTotal / 100.0 << '\n';
+
+        
         if (++rewardStep == 1000) {
             std::cout << "📉 Avg reward spikes (last 1000): "
                       << rewardSpikesTotal / 1000.0 << "\n";

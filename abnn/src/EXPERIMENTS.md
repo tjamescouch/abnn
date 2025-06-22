@@ -403,3 +403,16 @@ Bigger potentiation increases update magnitude but does not lower loss, confirmi
   - Change: StimulusProvider adds φ ∈ [0, 2π) to input sine wave once per 1 k passes.  
   - Expect: Output targets span full sine cycle; reward-phase spikes align more often, so reward sign = +1 occurs more frequently; EMA-Loss levels off or drops.
 
+* EXP 10 – **Output-biased exploration v2**
+  - Change (kernel only):
+      ▸ In PASS_REWARD, raise exploration boost from ×4 → ×8.  
+      ▸ Raise firing floor on synapses that **land** on output
+        neurons from 0.60 → 0.80.  
+      ▸ Remove the final “if(!isOutSyn) fired=false;” suppression
+        (outputs still win the race through OUT_CAP).
+  - Rationale:  previous run showed outputs can fire but are too
+    rare (≈ 6 / 1 k).  We double their chance while letting a
+    trickle of hidden spikes through for credit assignment.
+  - Expect: reward-phase spikes per k ≈ 30–120, dWrew in tens,
+    EMA-Loss stops climbing above ≈ 0.20; orange points spread
+    up to ~0.8 without collapsing teacher curve.
