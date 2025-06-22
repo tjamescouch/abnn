@@ -86,6 +86,9 @@ static void build_random_graph(Brain& b)
             syn[idx++] = { pre, post, wHH(gen), 0.f };
         }
         // else: reject and try again
+        
+        if (idx % 1000 == 0)
+            std::cout << 100.0 * idx / max << "%" << std::endl;
     }
 
     b.synapse_buffer()->didModifyRange(NS::Range(0, max * sizeof(SynapsePacked)));
