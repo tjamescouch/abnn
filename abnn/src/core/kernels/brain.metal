@@ -106,6 +106,8 @@ kernel void monte_carlo_traversal(
         atomic_fetch_add_explicit(&dbg->rewardHits, 1u, memory_order_relaxed);
 
     SynapsePacked s = syn[tid];
+    
+    bool fromOutNeuron = (s.src >= nInput) && (s.src < nInput + nOutput);
 
     /* helpers ------------------------------------------------------- */
     bool isOutSyn = (s.dst >= nInput) && (s.dst < nInput + nOutput);
@@ -132,24 +134,25 @@ kernel void monte_carlo_traversal(
     float p;
     if (passType == PASS_REWARD) {
         float pRaw  = s.w * exploreScale * 4.0f;
-        float floor = isOutSyn ? EXPL_FLOOR_OUT : 0.0f;   // raise floor for outputs
+        float floor = fromOutNeuron ? EXPL_FLOOR_OUT /* 0.60 */ : 0.0f;
         p = clamp(max(pRaw, floor), 0.f, 1.f);
     } else {                                           // PASS_TEACHER
         p = clamp(s.w * 4.0f, 0.f, 1.f);               // linear ×4
     }
 
     bool fired = (p > rand01(tid ^ now));
-    if (!isOutSyn) fired = false;
 
-    /* ----- global budget race with 256-spike output reserve ------- */
+    /* ----- fire-winner race ----------------------- */
     if (fired) {
-        uint old = atomic_fetch_sub_explicit(budget, 1u,
-                                             memory_order_relaxed);
-
-        bool hiddenExceeded = (!isOutSyn && old <= OUT_CAP);
-        if (old == 0u || hiddenExceeded)
-            fired = false;                 // lost the race
+        uint allow = fromOutNeuron ? OUT_CAP : MAX_SPIKES;
+        uint old   = atomic_fetch_sub_explicit(budget, 1u, memory_order_relaxed);
+        if (old == 0u || (!fromOutNeuron && old <= OUT_CAP))
+            fired = false;
     }
+
+    /* ----- suppress hidden spikes ----------------- */
+    if (!fromOutNeuron && passType == PASS_REWARD)
+        fired = false;
 
     /* plasticity core ------------------------------------------- */
     /* compute dW --------------------------------------------------- */

@@ -335,14 +335,71 @@ Bigger potentiation increases update magnitude but does not lower loss, confirmi
 
 ------------------------------------------------------------------------------------------------------
 
-* EXP: Teacher-shaped reward — positive only when all spikes match teacher targets
-  - Change: host checks overlap of reward-pass spikes with expected vector;
-            sets signedR = +1, –1, or 0.
+% ABNN EXPERIMENTS LOG
+% ≈ reverse-chronological, newest at bottom
+
+* EXP 0 – **Baseline**  
+  - Random dense input → output graph, sparse hidden graph; global spike budget 128.  
+  - Reward pass identical to teacher pass except teacher-rate gate.  
+  - Result: reward mode flat-lined; losses rose ≥ 0.375.
+
+* EXP 1 – **Teacher-rate clamp & stronger reward gain**  
+  - Clamp `teacherRate` ≥ 0.05; reward gain 40, clip ±0.30.  
+  - Expect: reward delta scales with loss change; smoother decay of t-rate.  
+  - Outcome: teacher path stable; reward still flat.
+
+* EXP 2 – **Exploration scale & annealing**  
+  - Start `exploreScale = 1.0`; floor at 0.30 once 20 k reward passes.  
+  - Expect: more reward spikes early, then cooling.  
+  - Result: little effect; global budget still eaten by hidden activity.
+
+* EXP 3 – **Silence hidden synapses in reward pass**  
+  - In kernel: `if (!isOutSyn) fired = false` during `PASS_REWARD`.  
+  - Expect: outputs own reward spikes.  
+  - Outcome: reward spikes dropped to ≈ 7 / 1 k passes (still too low).
+
+* EXP 4 – **Per-class budget race (OUT_CAP = 256)**  
+  - Keep global budget 2 048; if hidden race brings remainder ≤ 256, they lose.  
+  - Expect: outputs retain budget share.  
+  - Outcome: marginal gain; reward spikes ≈ 10 / 1 k.
+
+* EXP 5 – **Higher firing floor for outputs**  
+  - `floor = 0.50` (later 0.60) for synapses that *land* on outputs.  
+  - Expect: outputs spike first.  
+  - Result: teacher loss fell to 0.34, but reward spikes still < 12.
+
+* EXP 6 – **Disable LTD on hidden synapses during reward**  
+  - Hidden LTD coefficient set to 0 inside kernel (quick patch).  
+  - Expect: prevent hidden weights from collapsing.  
+  - Outcome: teacher swing preserved; reward-phase still sparse.
+
+* EXP 7 – **Logger timing + batch benchmark**  
+  - Added `std::chrono` timing in `Logger::flush` to print batch rate.  
+  - Observed ~1.3 M events/s with 5 M hidden neurons, 15 M events/pass.  
+  - Purely diagnostic.
+
+* EXP 8 – **Random phase offset every 1 000 passes**  
+  - StimulusProvider adds uniform φ ∈ [0, 2π) once per 1 k passes.  
+  - Expect: network sees every sine phase; helps reward alignment.  
+  - Outcome: loss still drifts upward in reward-only phase, but outputs no longer collapse immediately.
+
+* EXP 9 – **Redefine “output-synapse” by *source* neuron; OUT_CAP = 2 048**  
+  - Kernel: `fromOutNeuron = (src ∈ outputs)` for race / suppression;  
+             old `isOutSyn` kept for *destination* tests.  
+  - Expect: visible outputs control spike budget; reward spikes ≫ 70 / k.  
+  - Result: reward spikes remained 6 – 7; dWrew tiny –> outputs starved because floor applied only on source.
+
+* EXP 9-b – **Floor by *destination*, race by *source***  ← **CURRENT**  
+  - Firing floor (0.60) if **dst** is an output; race & suppression if **src** is output.  
+  - Goal: 70–250 reward spikes / k, dWrew hundreds, EMA-Loss flattens.  
+  - Early run: reward spikes still ≈ 6, dWrew ≈ 0.3, but orange points now reach ≈ 0.6 ⇒ partial success.  
+  - Next steps: verify floor logic / OUT_CAP interaction and adjust exploreScale or reward gain as needed.
+
+* EXP – **Teacher-shaped reward** (positive only when all spikes match teacher targets)  
+  - Change: host checks overlap of reward-pass spikes with expected vector; sets signedR = +1, –1, or 0.  
   - Expect: dWrew becomes sparse but directional; EMA-Loss flattens or drops.
 
+* EXP – **Random phase offset every 1 000 passes**  
+  - Change: StimulusProvider adds φ ∈ [0, 2π) to input sine wave once per 1 k passes.  
+  - Expect: Output targets span full sine cycle; reward-phase spikes align more often, so reward sign = +1 occurs more frequently; EMA-Loss levels off or drops.
 
-
-* EXP: Random phase offset every 1 000 passes
-  - Change: StimulusProvider adds φ ∈ [0,2π) to input sine wave once per 1k passes.
-  - Expect: Output targets span full sine cycle; reward-phase spikes align more often,
-            so reward sign = +1 occurs more frequently; EMA-Loss levels off or drops.
