@@ -503,3 +503,29 @@ float noiseMult = 1.f / (1.f + varSpike / 50.f);
 3. Run A/B with (trace, no‑trace) using identical seeds; monitor `dWrew` and EMA‑loss.
 
 > *If trace variant shows > 10× dWrew within first 5 k reward passes → promote to Metal kernel.*
+
+----------------------------------------------------------------------------------------------
+
+## 2024‑07‑06 – Current status & roadmap toward biologically‑plausible learning
+
+**State of the network**  
+Loss has stabilised around **0.17 – 0.18** with sustained teacher performance, but reward‑only windows still fail to reduce error despite:
+
+* output spike floor & refractoriness tweaks  
+* 8 × exploration boost and dedicated output budget  
+* reward gain ×3 and sign‑gated reward  
+* LTP/LTD ratio experiments
+
+Weight updates remain large yet mis‑aligned with targets – pointing to a limitation of the current two‑factor STDP + scalar reward rule.
+
+### Next experiments (biology‑inspired)
+
+| #  | Hypothesis                                       | Planned change                                                                                               | Success criteria                                               |
+|----|--------------------------------------------------|--------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
+| 12 | **Eligibility traces** enable temporal credit    | Add per‑synapse exponentially‑decaying trace (τ ≈ 200 ms); scale ∆w by trace · reward                          | `dWrew` ≥ 10 × baseline; EMA‑Loss < 0.15 within 5 k reward passes |
+| 13 | **Three‑factor gating** (dopamine bursts)        | Apply reward only to synapses with `eligible == 1` set by recent pre/post coincidence                          | Negative loss slope; reward hits correlate with eligibility histogram |
+| 14 | **Homeostatic firing target** stabilises output  | Penalise deviations from 5 Hz firing with loss term `λ · (f − fₜ)²`                                            | Output CV < 0.5; EMA‑Loss not rising                           |
+| 15 | **Structured exploration via OU noise**          | Replace white Bernoulli noise with Ornstein‑Uhlenbeck process (τ ≈ 5 ms, σ ≈ 0.3)                              | Reward spikes show burst structure; higher `dWrew` variance; loss ↓ |
+| 16 | **Longer credit window** captures sparse rewards | Extend `WIN_SIZE_` 500 → 2 000; retune EMA smoothing                                                          | Reward delta less noisy; smoother descending loss curve        |
+
+> **Milestone** – If experiments 12‑14 achieve sustained EMA‑Loss ≤ 0.10, promote eligibility‑trace & gating logic to the Metal kernel for full‑speed training.
