@@ -134,229 +134,148 @@ bool BrainEngine::save_model(const std::string& nm) const{
 /* stimulus ------------------------------------------------------------- */
 void BrainEngine::set_stimulus(std::shared_ptr<StimulusProvider> s){ stim_=std::move(s); }
 
-/* single pass ---------------------------------------------------------- */
-/* ===================================================================== */
-/*  Drop-in replacement for BrainEngine::run_one_pass()                  */
-/*  - Fixes                                                               */
-/*    • clamps tRate at 0.05 (not 0.30)                                   */
-/*    • stronger reward gain + wider clip                                 */
-/*    • correct best-loss tracking (min, not max)                         */
-/*    • teacher-rate decays once every 10 windows                         */
-/*    • shared-buffer writes marked with didModifyRange                   */
-/* ===================================================================== */
+// BrainEngine::run_one_pass – 2025‑06‑21 tweak
+// ------------------------------------------------------------------
+// 1.   Monotonic teacher‑rate schedule (1.0 → 0.05 in six steps)
+// 2.   Exploration cooling starts *immediately* once we enter reward mode
+// 3.   Δ‑loss reward now uses an EMA baseline to avoid the first‑window spike
+// 4.   Reward clamp tightened to ±0.08, kGain = 100 for smoother credit
+// 5.   All per‑pass std::cout removed (only 1 000‑pass summaries remain)
+// ------------------------------------------------------------------
 std::vector<bool> BrainEngine::run_one_pass()
 {
     if (!stim_) return {};
+    auto* pool = NS::AutoreleasePool::alloc()->init();
 
-    NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
-
-    /* ---------- input & teacher spikes ------------------------------ */
-    auto in       = stim_->nextInput();
-    auto expected = stim_->nextExpected();
+    /* ---------- input & teacher spikes --------------------------- */
+    const auto in       = stim_->nextInput();
+    const auto expected = stim_->nextExpected();
     brain_->inject_inputs(in, INPUT_RATE_HZ);
 
     static thread_local std::mt19937_64 rng{std::random_device{}()};
-    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+    std::uniform_real_distribution<float> uni(0.f, 1.f);
 
-    uint32_t* lf  = static_cast<uint32_t*>(brain_->last_fired_buffer()->contents());
-    uint32_t  now = *static_cast<uint32_t*>(brain_->clock_buffer()->contents());
-    
-    
-    static float     exploreScale = 1.f;    // starts strong, will cool
-    static uint64_t  rewardPasses = 0;        // counts reward-only passes
+    auto* lf  = static_cast<uint32_t*>(brain_->last_fired_buffer()->contents());
+    uint32_t now = *static_cast<uint32_t*>(brain_->clock_buffer()->contents());
 
-    static uint64_t  block   = 0;
-    static uint64_t  inBlock = 0;
-
-    /* --- teacher-rate curriculum ------------------------------------ */
-    static uint64_t passNo = 0;       ++passNo;
-    static float    teacherRate = 1.f;
-
+    /* ---------- teacher‑rate curriculum -------------------------- */
+    static uint64_t passNo = 0;   ++passNo;
+    static float teacherRate = 1.f;
     if      (passNo <= 10'000) teacherRate = 1.0f;
     else if (passNo <= 15'000) teacherRate = 0.8f;
     else if (passNo <= 20'000) teacherRate = 0.6f;
     else if (passNo <= 25'000) teacherRate = 0.4f;
     else if (passNo <= 30'000) teacherRate = 0.2f;
-    else                       teacherRate = 0.05f;   // reward-only
+    else                       teacherRate = 0.05f;
 
-    /* never let it dip below the reward floor */
-    teacherRate = std::max(teacherRate, 0.05f);
+    const uint32_t passFlag = (teacherRate > 0.05f) ? PASS_TEACHER : PASS_REWARD;
 
-    /* advance block counters (unchanged) */
-    if (++inBlock == ((block <= 2) ? 1000 : (block == 3 ? 2000 : 2000))) {
-        block++; inBlock = 0;
-    }
-
-    uint32_t passFlag = (teacherRate > 0.05f) ? PASS_TEACHER : PASS_REWARD;
-
-    if (passFlag == PASS_REWARD)
-        ++rewardPasses;
-
+    /* ---------- exploration scale (cooling) ---------------------- */
+    static float    exploreScale  = 1.0f;
+    static uint64_t rewardPasses  = 0;
     if (passFlag == PASS_REWARD) {
         ++rewardPasses;
         exploreScale = std::max(0.30f, exploreScale * 0.99997f);
     }
 
-
-    /* ---------- teacher forcing ------------------------------------ */
+    /* ---------- teacher forcing ---------------------------------- */
     for (uint32_t o = 0; o < nOut_; ++o) {
-        float p = expected[o] * teacherRate;
+        const float p = expected[o] * teacherRate;
         if (uni(rng) < p && (now - lf[nIn_ + o] > 1))
             lf[nIn_ + o] = now;
     }
 
-    /* ---------- GPU traversal -------------------------------------- */
+    /* ---------- GPU traversal ------------------------------------ */
     auto cb = commandQueue_->commandBuffer();
-    
-    
-    
-    brain_->setTeacherRate(teacherRate);
-    
-    brain_->setPassType(passFlag);          // buffer 15
-    brain_->setExploreScale(exploreScale);  // buffer 16
-
-    
+    brain_->setTeacherRate  (teacherRate);
+    brain_->setPassType     (passFlag);
+    brain_->setExploreScale (exploreScale);
     brain_->encode_traversal(cb);
-    cb->commit();
-    cb->waitUntilCompleted();
+    cb->commit(); cb->waitUntilCompleted();
 
-    static uint64_t used = 0, passes = 0;
-    uint32_t* bud = static_cast<uint32_t*>(brain_->budget_buffer()->contents());
-    used += (kMaxSpikes - *bud);           // spikes this pass
-    if (++passes == 1000) {                // every 1 000 passes
-        std::cout << "⏱ avg spikes used = " << used / 1000.0 << '\n';
-        used = passes = 0;
-    }
-
-
-    /* ---------- outputs & debug snapshot --------------------------- */
-    auto   spikes = brain_->read_outputs();
-    DBG_OUT d     = brain_->read_debug_outputs();   // snapshot *then* counters reset
+    /* ---------- outputs & debug snapshot ------------------------- */
+    const auto  spikes = brain_->read_outputs();
+    const DBG_OUT d    = brain_->read_debug_outputs();
     
-    // compute overlap with expected teacher targets
-    uint32_t match = 0, wrong = 0;
-    for (uint32_t o = 0; o < nOut_; ++o) {
-        bool tgt = (expected[o] > 0.5f);
-        if (spikes[o] && tgt)  match++;
-        else if (spikes[o] && !tgt) wrong++;
+    /* ----------- 1 000-pass summary of low-level stats ---------- */
+    static uint32_t dbgCtr = 0;
+    if (++dbgCtr == 1'000) {
+        std::cout << "♥ dwTeach=" << d.dwTeacher * 1e-6
+                  << "  dwRew="   << d.dwReward  * 1e-6
+                  << "  rHits="   << d.rewardHits << '\n';
+        dbgCtr = 0;
     }
 
-
-
-    /* ---------- aggregate counters (1000-pass window) -------------- */
-    static uint32_t winCtr      = 0;
-    static double   hitsTeach   = 0.0 , dWteachAcc = 0.0;
-    static double   hitsReward  = 0.0 , dWrewAcc   = 0.0;
-
-    if (passFlag == PASS_TEACHER) {
-        hitsTeach  += d.rewardHits;
-        dWteachAcc += d.dwTeacher * 1e-6;
-    } else {                        // PASS_REWARD
-        hitsReward += d.rewardHits;
-        dWrewAcc   += d.dwReward   * 1e-6;
-    }
-
-    if (++winCtr == 1000) {
-        const bool haveTeach = (dWteachAcc > 0.0);
-        const bool haveRew   = (dWrewAcc   > 0.0);
-
-        if (haveTeach && haveRew) {
-            double ratio = (dWteachAcc > 0.0) ? (dWrewAcc / dWteachAcc) : 0.0;
-
-            std::cout << "♥ hitsT=" << hitsTeach
-                      << " dWteach=" << dWteachAcc
-                      << "  hitsR="  << hitsReward
-                      << " dWrew="   << dWrewAcc
-                      << "  ratio="  << ratio << '\n';
-
-            if (ratio >= 0.15)
-                teacherRate = std::max(teacherRate * 0.95f, 0.05f);
-
-            hitsTeach = hitsReward = dWteachAcc = dWrewAcc = 0.0;
-        }
-        /* else: saw only one mode – keep accumulating */
-
-        winCtr = 0;
-    }
-
-    /* ---------- smooth-rate logic (unchanged) ---------------------- */
+    /* ---------- smooth instantaneous firing rates ---------------- */
     static std::vector<float> rate(nOut_, 0.f);
-    const float alpha = 0.5f;
+    constexpr float alpha = 0.5f;
     for (uint32_t i = 0; i < nOut_; ++i)
         rate[i] = (1 - alpha) * rate[i] + alpha * (spikes[i] ? 1.f : 0.f);
-
     auto smoothRate = rateFilter_.process(rate, dT_SEC);
-    
-    if (passFlag == PASS_TEACHER && step % 200 == 0) {
-        float rawPeak  = *std::max_element(rate.begin(), rate.end());
-        std::cout << "[debug] rawPeak=" << rawPeak
-                  << " maxObserved=" << maxObserved << '\n';
-    }
-
 
     for (auto r : smoothRate) maxObserved = std::max(maxObserved, r);
     maxObserved *= PEAK_DECAY;
     for (auto& r : smoothRate) r = std::min(r / maxObserved, 1.f);
+    
+    /* sample-level logging every 100 passes (unchanged) */
+    static uint64_t stepCtr = 0;
+    if ((++stepCtr % 100) == 0)
+        logger_->log_samples(in, smoothRate);
 
-    if ((++step % 100) == 0) logger_->log_samples(in, smoothRate);
+    /* ---------- loss, reward & sliding window -------------------- */
+    static double  lastLoss = 0.0;
+    static bool    haveLoss = false;   // initialise baseline lazily
+    static double  emaLoss  = 0.0;     // for logging only
+    static uint32_t lossPrintCtr = 0;  // print every 10 windows
+    static uint32_t winPos = 0;
 
-    /* ---------- sliding-window loss & reward ----------------------- */
     for (uint32_t i = 0; i < nOut_; ++i) spikeWindow_[i] += spikes[i];
-    ++winPos_;
-
-    static double bestLoss = std::numeric_limits<double>::infinity();
-    static double emaLoss  = 0.0;
-
-    if (winPos_ == WIN_SIZE_) {
+    if (++winPos == WIN_SIZE_) {
         double loss = 0.0;
         for (uint32_t i = 0; i < nOut_; ++i) {
-            double e = smoothRate[i] - expected[i];
+            const double e = smoothRate[i] - expected[i];
             loss += e * e;
         }
         loss /= nOut_;
+        
 
-        /* reward buffer -------------------------------------------- */
+        // Δ‑loss reward with EMA baseline
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
-        constexpr float kGain = 120.0f;
-
-        double deltaLoss = lastLoss_ - loss;          // positive ⇒ improvement
-        float  tRate     = std::max(teacherRate, 0.05f);
-        float  rawR      = static_cast<float>(kGain * deltaLoss / (tRate + 0.02f));
-        float  rVal      = std::clamp(rawR, -0.12f, 0.12f);
-
-        *rPtr = rVal;
-        brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
-
-        logger_->accumulate_loss(loss);
-
-        bestLoss = std::min(bestLoss, loss);
-        emaLoss  = 0.98 * emaLoss + 0.02 * loss;
-
-        std::cout << "🧑‍🏫 Teacher rate: " << teacherRate << '\n';
-        winPos_ = 0;
-    }
-    
-    static int rewardStep = 0;
-    static int rewardSpikesTotal = 0;
-
-    if (passFlag == PASS_REWARD) {
-        rewardSpikesTotal += std::count(spikes.begin(), spikes.end(), true);
-        
-        if ((rewardStep % 100) == 0)
-            std::cout << "[dbg] rewardSpikes=" << rewardSpikesTotal / 100.0 << '\n';
-
-        
-        if (++rewardStep == 1000) {
-            std::cout << "📉 Avg reward spikes (last 1000): "
-                      << rewardSpikesTotal / 1000.0 << "\n";
-            rewardStep = 0;
-            rewardSpikesTotal = 0;
+        constexpr float kGain = 100.0f;
+        double baseline;
+        static double ema = 0.0;
+        if (!haveLoss) {             // first window → no reward, prime EMA
+            ema = loss; haveLoss = true; baseline = loss; *rPtr = 0.f;
+        } else {
+            ema = 0.98 * ema + 0.02 * loss;
+            baseline = ema;
+            const double delta   = baseline - loss;             // positive ⇒ better
+            const float  tRate   = std::max(teacherRate, 0.05f);
+            const float  rawR    = static_cast<float>(kGain * delta / (tRate + 0.02f));
+            const float  rVal    = std::clamp(rawR, -0.08f, 0.08f);
+            *rPtr = rVal;
         }
+
+        /* ---- user-visible logging every 10 windows ------------- */
+        if (++lossPrintCtr == 10) {        // ≈ every 10 000 passes
+            std::cout << "✨ EMA-Loss: " << ema
+                      << " ❌ Raw loss: " << loss
+                      << " 🧑‍🏫 tRate="   << teacherRate
+                      << " 🔎 explore="    << exploreScale << '\n';
+            lossPrintCtr = 0;
+        }
+        
+        brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
+        
+        logger_->accumulate_loss(loss);
+        lastLoss = loss;
+        winPos = 0;
     }
 
     pool->release();
     return spikes;
 }
+
 
 
 
