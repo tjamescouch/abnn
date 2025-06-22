@@ -155,9 +155,12 @@ kernel void monte_carlo_traversal(
     float aLTP_eff = aLTP;
     if (passType == PASS_REWARD && isOutSyn)
         aLTP_eff = 0.30f;          // 2× potentiation only on outputs in reward
+    
+    float ltd = aLTD;
+    if (passType == PASS_REWARD && isOutSyn) ltd = 0.0f;   // protect targets
+    float dW = fired ? (aLTP * (1.f - s.w))
+                     : (-ltd * s.w);
 
-    float dW = fired ? (aLTP_eff * (1.f - s.w))
-                     : (-aLTD * s.w);
 
 
     float R    = *reward;

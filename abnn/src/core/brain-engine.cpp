@@ -240,9 +240,11 @@ std::vector<bool> BrainEngine::run_one_pass()
     }
 
     float signedR = 0.f;
-    if (match > 0 && wrong == 0)  signedR = +1.f;   // only correct spikes
-    else if (wrong > 0 && match == 0) signedR = -1.f; // only wrong spikes
-    // mixed or no spikes → reward 0
+    if (match + wrong > 0) {
+        float purity = float(match) / (match + wrong);
+        if      (purity >= 0.70f) signedR = +1.f;
+        else if (purity <= 0.30f) signedR = -1.f;
+    }
 
 
 
