@@ -48,9 +48,8 @@ inline float rand01(uint s)
 #define ETA_HOME      1.0e-4f    /* homeostasis learning rate           */
 #define ETA_REWARD    3.0e-1f    /* reward modulation scale             */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
+#define K_TAU_E       0.05f   /* decay per traversal for eligibility trace */
     
-#define NUM_INPUTS  256 //FIXME - pass these in they are currently duplicated
-#define NUM_OUTPUTS 256
 
 #define OUT_CAP        2048u
 #define EXPL_FLOOR_OUT 0.80f
@@ -88,6 +87,7 @@ kernel void monte_carlo_traversal(
     constant float&      exploreScale [[ buffer(16)]],   /*  ◀ new  */
     constant uint&       nInput       [[ buffer(17)]],   /*  ◀ new  */
     constant uint&       nOutput      [[ buffer(18)]],   /*  ◀ new  */
+    device float*      eTrace       [[ buffer(19)]],   /* per‑synapse eligibility */
     uint3  tPos [[thread_position_in_threadgroup]],
     uint3  gPos [[thread_position_in_grid]],
     uint3  tgSz [[threads_per_threadgroup]])
@@ -108,6 +108,10 @@ kernel void monte_carlo_traversal(
 
     SynapsePacked s = syn[tid];
     
+    /* --- eligibility trace (decay) ------------------------------- */
+    float trace = eTrace[tid];
+    trace *= (1.0f - K_TAU_E);      // simple exponential decay
+
     bool fromOutNeuron = (s.src >= nInput) && (s.src < nInput + nOutput);
 
     /* helpers ------------------------------------------------------- */
@@ -153,6 +157,10 @@ kernel void monte_carlo_traversal(
     if (!fromOutNeuron && passType == PASS_REWARD)
         fired = false;
 
+    /* update trace with fresh Hebbian tag */
+    if (fired)
+        trace += 1.0f;              // tag this synapse for reward credit
+
     /* plasticity core ------------------------------------------- */
     /* compute dW --------------------------------------------------- */
     float aLTP_eff = aLTP;
@@ -168,7 +176,7 @@ kernel void monte_carlo_traversal(
 
     float R    = *reward;
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
-    dW += ETA_REWARD * (R - rBar) * (fired ? 1.f : 0.f);
+    dW += ETA_REWARD * (R - rBar) * trace;
 
     if (tid == 0) {
         float newBar = rBar + ALPHA_RBAR * (R - rBar);
@@ -209,6 +217,9 @@ kernel void monte_carlo_traversal(
         atomic_store_explicit(&lastF[s.src], now, memory_order_relaxed);
         atomic_store_explicit(&lastF[s.dst], now, memory_order_relaxed);
     }
+
+    /* write back updated eligibility trace */
+    eTrace[tid] = trace;
 
     ONE_TICK();
 }

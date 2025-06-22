@@ -4,7 +4,7 @@
  * * Owns all Metal buffers and pipelines
  * * encode_traversal() enqueues one Monte-Carlo pass
  * * Exposes reward_buffer() and last_fired_buffer() for
- *   teacher-forcing / reward-modulated STDP.
+ *   teacher-forcing / reward-modulated STDP / eligibility traces.
  */
 
 #include <Metal/Metal.hpp>
@@ -14,6 +14,7 @@
 #include <ostream>
 
 /* -------- constants shared with kernel -------------------------------- */
+static constexpr float     kTauE         = 0.9995f;   /* eligibility‑trace decay */
 static constexpr uint32_t kMaxSpikes    = 2048;        /* exploration budget */
 
 static constexpr uint32_t kTickNS       = 10000;
@@ -69,8 +70,9 @@ public:
     MTL::Buffer* clock_buffer()       const { return bufClock_;     }
     MTL::Buffer* reward_buffer()      const { return bufReward_;    }
     MTL::Buffer* budget_buffer()      const { return bufBudget_;    }
+    MTL::Buffer* trace_buffer()      const { return bufETrace_;    }
     
-    void setTeacherRate(double teacherRate) {teacherRate_ = teacherRate;}
+    void setTeacherRate(double teacherRate) { teacherRate_ = teacherRate; }
     void setExploreScale(double exploreScale) { exploreScale_ = exploreScale; }
     void setPassType(uint32_t passType) { passType_ = passType; }
 
@@ -96,6 +98,7 @@ private:
     MTL::Buffer *bufReward_    {nullptr};
     MTL::Buffer *bufRBar_      {nullptr};
     MTL::Buffer *bufDebug_     {nullptr};
+    MTL::Buffer *bufETrace_   {nullptr};
 
     /* pipelines */
     MTL::ComputePipelineState *pipeTrav_{nullptr};

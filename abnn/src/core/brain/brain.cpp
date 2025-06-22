@@ -38,6 +38,7 @@ void Brain::release_all()
 {
     rel(bufSyn_); rel(bufLastFire_); rel(bufLastVisit_);
     rel(bufClock_); rel(bufBudget_); rel(bufReward_); rel(bufRBar_);
+    rel(bufETrace_);
     rel(pipeTrav_); rel(pipeRenorm_);
 }
 
@@ -67,11 +68,13 @@ void Brain::build_buffers(MTL::Device* d)
     bufReward_    = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeManaged);
     bufRBar_      = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeShared);
     bufDebug_     = d->newBuffer(sizeof(DBG),                  MTL::ResourceStorageModeShared);
+    bufETrace_    = d->newBuffer(N_SYN_*sizeof(float),        MTL::ResourceStorageModeManaged);
 
     std::memset(bufSyn_->contents(),       0, bufSyn_->length());
     std::memset(bufLastFire_->contents(),  0, bufLastFire_->length());
     std::memset(bufLastVisit_->contents(), 0, bufLastVisit_->length());
     std::memset(bufDebug_->contents(), 0, sizeof(DBG));
+    std::memset(bufETrace_->contents(), 0, bufETrace_->length());
     
     *static_cast<uint32_t*>(bufClock_->contents())  = 0;
     *static_cast<uint32_t*>(bufBudget_->contents()) = kMaxSpikes;
@@ -128,6 +131,7 @@ void Brain::encode_traversal(MTL::CommandBuffer* cb)
     enc->setBytes(&exploreScale_,sizeof(float),16);
     enc->setBytes (&N_INPUT_,      sizeof(uint32_t), 17);
     enc->setBytes (&N_OUTPUT_,     sizeof(uint32_t), 18);
+    enc->setBuffer(bufETrace_, 0, 19);
 
     const uint tg=256;
     enc->dispatchThreads(MTL::Size(((EVENTS_+tg-1)/tg)*tg,1,1),
