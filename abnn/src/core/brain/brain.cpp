@@ -179,18 +179,7 @@ DBG_OUT Brain::read_debug_outputs()
     /* snapshot BEFORE reset */
     DBG_OUT out{ dc->rewardHits, dc->dwTeacher, dc->dwReward };
 
-    /* print once per 1000 passes */
-    static uint32_t printCtr = 0;
-    if (++printCtr == 1000) {
-        float dWT = out.dwTeacher * 1e-6f;
-        float dWR = out.dwReward  * 1e-6f;
-        std::cout << "hits="   << out.rewardHits
-                  << "  dWteach=" << dWT
-                  << "  dWrew="   << dWR;
-        if (dWT > 0.f) std::cout << "  ratio=" << dWR / dWT;
-        std::cout << '\n';
-        printCtr = 0;
-    }
+
 
     /* reset counters for next window */
     dc->rewardHits = dc->dwTeacher = dc->dwReward = 0;
