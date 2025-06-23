@@ -8,6 +8,7 @@
 #include <random>
 #include <cmath>
 #include <iostream>
+#include <chrono>
 
 #include "constants.h"
 
@@ -40,6 +41,22 @@ void Brain::release_all()
     rel(bufClock_); rel(bufBudget_); rel(bufReward_); rel(bufRBar_);
     rel(bufETrace_);
     rel(pipeTrav_); rel(pipeRenorm_);
+}
+
+inline void benchmark () {
+    constexpr int numPassesPerRateCheck = 1000;
+    static uint64_t passNo = 0;
+    passNo++;
+    
+    static auto tPrev = std::chrono::high_resolution_clock::now();
+    const auto t = std::chrono::high_resolution_clock::now();
+ 
+    const std::chrono::duration<double, std::milli> ms = t - tPrev;
+    
+    if (passNo % numPassesPerRateCheck == 0) {
+        std::cout << "Events / second = " << (numPassesPerRateCheck * (long)EVENTS_PER_PASS) * ms / 1000l << std::endl;
+        tPrev = t;
+    }
 }
 
 /* ===================================================================== */
@@ -139,6 +156,8 @@ void Brain::encode_traversal(MTL::CommandBuffer* cb)
     enc->endEncoding();
 
     renormalise_if_needed(cb);
+    
+    benchmark();
 }
 
 /* ===================================================================== */

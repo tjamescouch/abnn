@@ -179,7 +179,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     static uint64_t passNo = 0;
     ++passNo;
     static float  teacherRate = 0.0;
-    teacherRate = 0.05;//std::max(0.0f, 1.0f - float(passNo) / float(60000));
+    teacherRate = 1;//std::max(0.0f, 1.0f - float(passNo) / float(60000));
 
     const uint32_t passFlag = (teacherRate >= 0.06f) ? PASS_TEACHER : PASS_REWARD;
 
