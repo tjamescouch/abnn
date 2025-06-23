@@ -101,7 +101,9 @@ private:
     MTL::Buffer *bufReward_    {nullptr};
     MTL::Buffer *bufRBar_      {nullptr};
     MTL::Buffer *bufDebug_     {nullptr};
-    MTL::Buffer *bufETrace_   {nullptr};
+    MTL::Buffer *bufETrace_    {nullptr};
+    MTL::Buffer *bufGain_      {nullptr};
+    MTL::Buffer *bufBias_      {nullptr};
 
     /* pipelines */
     MTL::ComputePipelineState *pipeTrav_{nullptr};

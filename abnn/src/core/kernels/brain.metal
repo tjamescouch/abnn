@@ -87,6 +87,8 @@ kernel void monte_carlo_traversal(
     constant uint&       nInput       [[ buffer(17)]],   /*  ◀ new  */
     constant uint&       nOutput      [[ buffer(18)]],   /*  ◀ new  */
     device float*      eTrace       [[ buffer(19)]],   /* per‑synapse eligibility */
+      device const float*  gainBuf      [[ buffer(20) ]],
+      device const float*  biasBuf      [[ buffer(21) ]],
     uint3  tPos [[thread_position_in_threadgroup]],
     uint3  gPos [[thread_position_in_grid]],
     uint3  tgSz [[threads_per_threadgroup]])
@@ -140,6 +142,15 @@ kernel void monte_carlo_traversal(
         p = clamp(max(pRaw, floor), 0.f, 1.f);
     } else {                                           // PASS_TEACHER
         p = clamp(s.w * s.w * 1.3f, 0.f, 1.f);
+    }
+    
+    /* === per-output gain / bias =================================== */
+    if (isOutSyn)           // dst is in output layer
+    {
+        uint o = s.dst - nInput;            // 0 … nOutput-1
+        float gOut = gainBuf[o];
+        float bOut = biasBuf[o];
+        p = clamp(p * gOut + bOut, 0.0f, 1.0f);
     }
 
     bool fired = (p > rand01(tid ^ now));

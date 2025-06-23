@@ -82,11 +82,13 @@ void Brain::build_buffers(MTL::Device* d)
     bufLastFire_  = d->newBuffer(N_NRN_*sizeof(uint32_t),      MTL::ResourceStorageModeShared);
     bufLastVisit_ = d->newBuffer(N_NRN_*sizeof(uint32_t),      MTL::ResourceStorageModeShared);
     bufClock_     = d->newBuffer(sizeof(uint32_t),             MTL::ResourceStorageModeShared);
-    bufBudget_ = d->newBuffer(N_SYN_ * sizeof(uint32_t), MTL::ResourceStorageModeShared);
-    bufReward_    = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeManaged);
+    bufBudget_    = d->newBuffer(N_SYN_ * sizeof(uint32_t),    MTL::ResourceStorageModeShared);
+    bufReward_    = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeShared);
     bufRBar_      = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeShared);
     bufDebug_     = d->newBuffer(sizeof(DBG),                  MTL::ResourceStorageModeShared);
-    bufETrace_    = d->newBuffer(N_SYN_*sizeof(float),        MTL::ResourceStorageModeManaged);
+    bufETrace_    = d->newBuffer(N_SYN_*sizeof(float),         MTL::ResourceStorageModeShared);
+    bufGain_      = d->newBuffer(N_OUTPUT_ * sizeof(float),    MTL::ResourceStorageModeShared);
+    bufBias_      = d->newBuffer(N_OUTPUT_ * sizeof(float),    MTL::ResourceStorageModeShared);
 
     std::memset(bufSyn_->contents(),       0, bufSyn_->length());
     std::memset(bufLastFire_->contents(),  0, bufLastFire_->length());
@@ -96,8 +98,9 @@ void Brain::build_buffers(MTL::Device* d)
     
     *static_cast<uint32_t*>(bufClock_->contents())  = 0;
     
-
     std::fill_n(static_cast<uint32_t*>(bufBudget_->contents()), N_SYN_, kMaxSpikes);
+    std::fill_n(static_cast<float*>(bufGain_->contents()), N_OUTPUT_, 1.0f); // start with gain 1
+    std::fill_n(static_cast<float*>(bufBias_->contents()), N_OUTPUT_, 0.0f); // start with bias 0
     *static_cast<float*>   (bufReward_->contents()) = 0.0f;
     *static_cast<float*>   (bufRBar_->contents())   = 0.0f;
 }
@@ -151,6 +154,8 @@ void Brain::encode_traversal(MTL::CommandBuffer* cb)
     enc->setBytes (&N_INPUT_,      sizeof(uint32_t), 17);
     enc->setBytes (&N_OUTPUT_,     sizeof(uint32_t), 18);
     enc->setBuffer(bufETrace_, 0, 19);
+    enc->setBuffer(bufGain_, 0, 20);
+    enc->setBuffer(bufBias_, 0, 21);
 
     const uint tg=256;
     enc->dispatchThreads(MTL::Size(((EVENTS_+tg-1)/tg)*tg,1,1),

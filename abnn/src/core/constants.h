@@ -8,7 +8,7 @@
 
 #define INPUT_RATE_HZ 1000
 #define PEAK_DECAY 0.999f         // how quickly old peaks fade
-#define EVENTS_PER_PASS 15'000'000
+#define EVENTS_PER_PASS 5'000'000     // trimmed for shorter GPU passes
 #define FILTER_TAU 0.02
 #define USE_FIR true
 #define dT_SEC 0.0009

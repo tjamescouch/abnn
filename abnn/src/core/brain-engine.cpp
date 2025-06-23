@@ -202,7 +202,7 @@ std::vector<bool> BrainEngine::run_one_pass()
         ++rewardPasses;
         if (rewardPasses > 5'000)             // 5 k passes grace period
             exploreScale = std::max(0.30f, exploreScale * 0.99997f);
-    }
+    }   
 
     /* ---------- teacher forcing ---------------------------------- */
     for (uint32_t o = 0; o < nOut_; ++o) {
@@ -329,7 +329,7 @@ std::vector<bool> BrainEngine::run_one_pass()
             // ▲ EXP‑12 end ──────────────────────────────────────────────
          }
 
-        brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
+        //brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
         logger_->accumulate_loss(loss);
         winPos = 0;
     }
