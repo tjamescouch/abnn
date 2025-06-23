@@ -48,7 +48,7 @@ inline float rand01(uint s)
 #define ETA_REWARD    3.0e-1f    /* reward modulation scale             */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
 #define K_TAU_E       0.05f   /* decay per traversal for eligibility trace */
-    
+#define kMaxSpikes    2048 
 
 #define OUT_CAP        2048u
 #define EXPL_FLOOR_OUT 0.80f
@@ -143,6 +143,11 @@ kernel void monte_carlo_traversal(
     }
 
     bool fired = (p > rand01(tid ^ now));
+    
+    /*  Lazy refill: first thread that sees 0 puts it back to full */
+    uint rem   = atomic_load_explicit(&budget[tid], memory_order_relaxed);
+    if (rem == 0u)
+        atomic_store_explicit(&budget[tid], kMaxSpikes, memory_order_relaxed);
 
     /* ----- fire-winner race ----------------------- */
     if (fired) {

@@ -15,7 +15,7 @@
 
 /* -------- constants shared with kernel -------------------------------- */
 static constexpr float     kTauE         = 0.9995f;   /* eligibility‑trace decay */
-static constexpr uint32_t kMaxSpikes    = 2048;        /* exploration budget */
+static constexpr uint32_t kMaxSpikes    = 2048;        /* unused */
 
 static constexpr uint32_t kTickNS       = 10000;
 static constexpr uint32_t kRenormThresh = 4'000'000; /* renorm every 4 M   */

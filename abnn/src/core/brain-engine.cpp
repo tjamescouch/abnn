@@ -179,7 +179,19 @@ std::vector<bool> BrainEngine::run_one_pass()
     static uint64_t passNo = 0;
     ++passNo;
     static float  teacherRate = 0.0;
-    teacherRate = 1;//std::max(0.0f, 1.0f - float(passNo) / float(60000));
+    
+    if (passNo < 5'000) teacherRate = 1.0f;
+    else if (passNo < 10'000) teacherRate = 0.95f;
+    else if (passNo < 15'000) teacherRate = 0.90f;
+    else if (passNo < 20'000) teacherRate = 0.80f;
+    else if (passNo < 25'000) teacherRate = 0.70f;
+    else if (passNo < 30'000) teacherRate = 0.60f;
+    else if (passNo < 35'000) teacherRate = 0.50f;
+    else if (passNo < 40'000) teacherRate = 0.40f;
+    else if (passNo < 45'000) teacherRate = 0.30f;
+    else if (passNo < 50'000) teacherRate = 0.20f;
+    else if (passNo < 55'000) teacherRate = 0.10f;
+    else teacherRate = 0.05f;
 
     const uint32_t passFlag = (teacherRate >= 0.06f) ? PASS_TEACHER : PASS_REWARD;
 
@@ -330,6 +342,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     if (++summaryCtr == 100) {
         std::cout << "♥ dwTeach=" << accTeach
                   << "  dwRew="   << accRew
+                  << "  outSpikes="   << d.outSpikes
                   << "  rHits="   << d.rewardHits
                   << "\n✨ EMA-Loss: "  << std::fixed << std::setprecision(6) << baselineEMA
                   << " 🏷 tRate=" << teacherRate

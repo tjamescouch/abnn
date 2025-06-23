@@ -82,7 +82,7 @@ void Brain::build_buffers(MTL::Device* d)
     bufLastFire_  = d->newBuffer(N_NRN_*sizeof(uint32_t),      MTL::ResourceStorageModeShared);
     bufLastVisit_ = d->newBuffer(N_NRN_*sizeof(uint32_t),      MTL::ResourceStorageModeShared);
     bufClock_     = d->newBuffer(sizeof(uint32_t),             MTL::ResourceStorageModeShared);
-    bufBudget_    = d->newBuffer(sizeof(uint32_t),             MTL::ResourceStorageModeManaged);
+    bufBudget_ = d->newBuffer(N_SYN_ * sizeof(uint32_t), MTL::ResourceStorageModeShared);
     bufReward_    = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeManaged);
     bufRBar_      = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeShared);
     bufDebug_     = d->newBuffer(sizeof(DBG),                  MTL::ResourceStorageModeShared);
@@ -95,7 +95,9 @@ void Brain::build_buffers(MTL::Device* d)
     std::memset(bufETrace_->contents(), 0, bufETrace_->length());
     
     *static_cast<uint32_t*>(bufClock_->contents())  = 0;
-    *static_cast<uint32_t*>(bufBudget_->contents()) = kMaxSpikes;
+    
+
+    std::fill_n(static_cast<uint32_t*>(bufBudget_->contents()), N_SYN_, kMaxSpikes);
     *static_cast<float*>   (bufReward_->contents()) = 0.0f;
     *static_cast<float*>   (bufRBar_->contents())   = 0.0f;
 }
@@ -119,8 +121,7 @@ void Brain::inject_inputs(const std::vector<float>& v, float hz)
 void Brain::encode_traversal(MTL::CommandBuffer* cb)
 {
     /* reset global spike budget */
-    *static_cast<uint32_t*>(bufBudget_->contents()) = kMaxSpikes;
-    bufBudget_->didModifyRange(NS::Range(0,sizeof(uint32_t)));
+    //std::fill_n(static_cast<uint32_t*>(bufBudget_->contents()), N_SYN_, kMaxSpikes);
 
     auto enc = cb->computeCommandEncoder();
     enc->setComputePipelineState(pipeTrav_);
