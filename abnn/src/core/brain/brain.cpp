@@ -18,11 +18,12 @@ template<typename T> static void rel(T*& p){ if(p){ p->release(); p=nullptr; } }
 std::mt19937 rng(std::random_device{}());
 std::uniform_real_distribution<float> uni(0.f,1.f);
 
-struct DBG { std::atomic<uint32_t>
-    rewardHits,
-    dwTeacher,
-    dwReward;
-    uint _pad;
+struct DBG
+{
+    std::atomic<uint32_t> rewardHits{0};
+    std::atomic<uint32_t> dwTeacher {0};
+    std::atomic<uint32_t> dwReward  {0};
+    std::atomic<uint32_t> outSpikes {0};   // NEW: spikes whose dst is output
 };
 
 /* ===================================================================== */
@@ -31,7 +32,7 @@ Brain::Brain(uint32_t nIn,uint32_t nOut,uint32_t nHid,
              uint32_t nSyn,uint32_t events)
 : N_INPUT_(nIn), N_OUTPUT_(nOut), N_HIDDEN_(nHid),
   N_NRN_(nIn+nOut+nHid), N_SYN_(nSyn), EVENTS_(events),
-  hostSyn_(nSyn), exploreScale_(0.30f) 
+  hostSyn_(nSyn), exploreScale_(0.30f)
 {}
 Brain::~Brain(){ release_all(); }
 
@@ -182,7 +183,7 @@ void Brain::renormalise_if_needed(MTL::CommandBuffer* cb)
 /* ===================================================================== */
 /* read output spikes (bool vector)                                      */
 std::vector<bool> Brain::read_outputs() const
-{    
+{
     std::vector<bool> out(N_OUTPUT_,false);
     const uint32_t* lf = static_cast<const uint32_t*>(bufLastFire_->contents());
     uint32_t now = *static_cast<const uint32_t*>(bufClock_->contents());
@@ -195,18 +196,26 @@ std::vector<bool> Brain::read_outputs() const
     return out;
 }
 
+
 DBG_OUT Brain::read_debug_outputs()
 {
     auto* dc = reinterpret_cast<DBG*>(bufDebug_->contents());
 
     /* snapshot BEFORE reset */
-    DBG_OUT out{ dc->rewardHits, dc->dwTeacher, dc->dwReward };
-
-
+    DBG_OUT out{
+        dc->rewardHits.load(std::memory_order_relaxed),
+        dc->dwTeacher .load(std::memory_order_relaxed),
+        dc->dwReward  .load(std::memory_order_relaxed),
+        dc->outSpikes.load(std::memory_order_relaxed)
+    };
 
     /* reset counters for next window */
-    dc->rewardHits = dc->dwTeacher = dc->dwReward = 0;
-    return out;             // returns the *pre-reset* snapshot ✅
+    dc->rewardHits.store(0, std::memory_order_relaxed);
+    dc->dwTeacher .store(0, std::memory_order_relaxed);
+    dc->dwReward  .store(0, std::memory_order_relaxed);
+    dc->outSpikes.store(0, std::memory_order_relaxed);
+
+    return out;    // pre‑reset snapshot
 }
 
 

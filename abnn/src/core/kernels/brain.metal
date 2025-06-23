@@ -15,11 +15,10 @@ struct SynapsePacked { uint src, dst; float w, pad; };
  * ------------------------------------------------------------------ */
 struct DBG
 {
-    atomic_uint rewardHits;   // how many reward-phase passes we saw
-    atomic_uint dwTeacher;    // ∑ |Δw| in teacher passes (scaled)
-    atomic_uint dwReward;     // ∑ |Δw| in reward passes  (scaled)
-    // padding not strictly required, but we can add one to make it 16 B
-    atomic_uint _pad;         // keeps 16-byte alignment across compilers
+    atomic_uint rewardHits;   // reward‑phase kernel launches
+    atomic_uint dwTeacher;    // Σ|Δw| teacher/self
+    atomic_uint dwReward;     // Σ|Δw| reward
+    atomic_uint outSpikes;    // spikes from synapses whose dst is output neuron
 };
 
 enum PassType : uint
@@ -160,6 +159,10 @@ kernel void monte_carlo_traversal(
     /* update trace with fresh Hebbian tag */
     if (fired)
         trace += 1.0f;              // tag this synapse for reward credit
+
+    if (isOutSyn && fired)
+        atomic_fetch_add_explicit(&dbg->outSpikes, 1u,
+                                  memory_order_relaxed);
 
     /* plasticity core ------------------------------------------- */
     /* compute dW --------------------------------------------------- */

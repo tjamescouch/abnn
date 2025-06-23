@@ -22,7 +22,10 @@ static constexpr uint32_t kRenormThresh = 4'000'000; /* renorm every 4 M   */
 
 struct SynapsePacked { uint32_t src, dst; float w, pad; };
 struct DBG_OUT {
-    uint32_t rewardHits, dwTeacher, dwReward;
+    uint32_t rewardHits;
+    uint32_t dwTeacher;
+    uint32_t dwReward;
+    uint32_t outSpikes;   // NEW
 };
 
 enum PassType : uint32_t
