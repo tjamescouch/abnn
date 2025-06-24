@@ -47,6 +47,7 @@ inline float rand01(uint s)
 #define ETA_HOME      1.0e-4f    /* homeostasis learning rate           */
 #define ETA_REWARD    3.0e-1f    /* reward modulation scale             */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
+#define ALPHA_RVAR    0.005f    /* EWMA factor for running reward variance */
 #define K_TAU_E       0.05f   /* decay per traversal for eligibility trace */
 #define kMaxSpikes    2048 
 
@@ -81,15 +82,16 @@ kernel void monte_carlo_traversal(
     device atomic_uint*  budget       [[ buffer(11)]],
     device const float*  reward       [[ buffer(12)]],
     device atomic_float* rBarA        [[ buffer(13)]],
-    device DBG*          dbg          [[ buffer(14)]],
-    constant uint&       passType     [[ buffer(15)]],
-    constant float&      exploreScale [[ buffer(16)]],   /*  ◀ new  */
-    constant uint&       nInput       [[ buffer(17)]],   /*  ◀ new  */
-    constant uint&       nOutput      [[ buffer(18)]],   /*  ◀ new  */
-    device float*      eTrace         [[ buffer(19)]],   /* per‑synapse eligibility */
-    device const float*  gainBuf      [[ buffer(20) ]],
-    device const float*  biasBuf      [[ buffer(21)]],
-    constant float&      invEventsPerPass [[ buffer(22) ]],
+    device atomic_float* rVarA        [[ buffer(14) ]],   /* running reward variance */
+    device DBG*          dbg          [[ buffer(15)]],
+    constant uint&       passType     [[ buffer(16)]],
+    constant float&      exploreScale [[ buffer(17)]],   /*  ◀ new  */
+    constant uint&       nInput       [[ buffer(18)]],   /*  ◀ new  */
+    constant uint&       nOutput      [[ buffer(19)]],   /*  ◀ new  */
+    device float*      eTrace         [[ buffer(20)]],   /* per‑synapse eligibility */
+    device const float*  gainBuf      [[ buffer(21) ]],
+    device const float*  biasBuf      [[ buffer(22)]],
+    constant float&      invEventsPerPass [[ buffer(23) ]],
     uint3  tPos [[thread_position_in_threadgroup]],
     uint3  gPos [[thread_position_in_grid]],
     uint3  tgSz [[threads_per_threadgroup]])
@@ -196,11 +198,18 @@ kernel void monte_carlo_traversal(
 
     float R    = (*reward) * invEventsPerPass;   // reward normalised per‑pass
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
-    dW += ETA_REWARD * (R - rBar) * trace;
+    float rVar = atomic_load_explicit(rVarA, memory_order_relaxed);
+
+    float Rctr  = R - rBar;                          // centre
+    float Rnorm = Rctr * rsqrt(rVar + 1e-6f);        // variance‑norm
+
+    dW += ETA_REWARD * Rnorm * trace;
 
     if (tid == 0) {
-        float newBar = rBar + ALPHA_RBAR * (R - rBar);
+        float newBar = rBar + ALPHA_RBAR * Rctr;
+        float newVar = rVar + ALPHA_RVAR * (Rctr * Rctr - rVar);
         atomic_store_explicit(rBarA, newBar, memory_order_relaxed);
+        atomic_store_explicit(rVarA, newVar, memory_order_relaxed);
     }
 
     /* homeostasis --------------------------------------------------- */

@@ -40,6 +40,7 @@ void Brain::release_all()
 {
     rel(bufSyn_); rel(bufLastFire_); rel(bufLastVisit_);
     rel(bufClock_); rel(bufBudget_); rel(bufReward_); rel(bufRBar_);
+    rel(bufRVar_);
     rel(bufETrace_);
     rel(pipeTrav_); rel(pipeRenorm_);
 }
@@ -85,6 +86,7 @@ void Brain::build_buffers(MTL::Device* d)
     bufBudget_    = d->newBuffer(N_SYN_ * sizeof(uint32_t),    MTL::ResourceStorageModeShared);
     bufReward_    = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeShared);
     bufRBar_      = d->newBuffer(sizeof(float),                MTL::ResourceStorageModeShared);
+    bufRVar_      = d->newBuffer(4 * sizeof(float),            MTL::ResourceStorageModeShared);
     bufDebug_     = d->newBuffer(sizeof(DBG),                  MTL::ResourceStorageModeShared);
     bufETrace_    = d->newBuffer(N_SYN_*sizeof(float),         MTL::ResourceStorageModeShared);
     bufGain_      = d->newBuffer(N_OUTPUT_ * sizeof(float),    MTL::ResourceStorageModeShared);
@@ -103,6 +105,9 @@ void Brain::build_buffers(MTL::Device* d)
     std::fill_n(static_cast<float*>(bufBias_->contents()), N_OUTPUT_, 0.0f); // start with bias 0
     *static_cast<float*>   (bufReward_->contents()) = 0.0f;
     *static_cast<float*>   (bufRBar_->contents())   = 0.0f;
+    
+    auto* rv = static_cast<float*>(bufRVar_->contents());
+    rv[0] = 1.0f; rv[1] = rv[2] = rv[3] = 0.0f;
 }
 
 /* ===================================================================== */
@@ -150,15 +155,16 @@ void Brain::encode_traversal(MTL::CommandBuffer* cb)
     enc->setBuffer(bufBudget_, 0, 11);
     enc->setBuffer(bufReward_, 0, 12);
     enc->setBuffer(bufRBar_,   0, 13);
-    enc->setBuffer(bufDebug_,  0, 14);
-    enc->setBytes(&passType_,sizeof(uint32_t),15);
-    enc->setBytes(&exploreScale_,sizeof(float),16);
-    enc->setBytes (&N_INPUT_,      sizeof(uint32_t), 17);
-    enc->setBytes (&N_OUTPUT_,     sizeof(uint32_t), 18);
-    enc->setBuffer(bufETrace_, 0, 19);
-    enc->setBuffer(bufGain_, 0, 20);
-    enc->setBuffer(bufBias_, 0, 21);
-    enc->setBytes(&invEventsPerPass,sizeof(float),22);
+    enc->setBuffer(bufRVar_,   0, 14);
+    enc->setBuffer(bufDebug_,  0, 15);
+    enc->setBytes(&passType_,sizeof(uint32_t),16);
+    enc->setBytes(&exploreScale_,sizeof(float),17);
+    enc->setBytes (&N_INPUT_,      sizeof(uint32_t), 18);
+    enc->setBytes (&N_OUTPUT_,     sizeof(uint32_t), 19);
+    enc->setBuffer(bufETrace_, 0, 20);
+    enc->setBuffer(bufGain_, 0, 21);
+    enc->setBuffer(bufBias_, 0, 22);
+    enc->setBytes(&invEventsPerPass,sizeof(float),23);
 
     const uint tg=256;
     enc->dispatchThreads(MTL::Size(((EVENTS_+tg-1)/tg)*tg,1,1),

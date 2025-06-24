@@ -104,6 +104,7 @@ private:
     MTL::Buffer *bufETrace_    {nullptr};
     MTL::Buffer *bufGain_      {nullptr};
     MTL::Buffer *bufBias_      {nullptr};
+    MTL::Buffer *bufRVar_      {nullptr};
 
     /* pipelines */
     MTL::ComputePipelineState *pipeTrav_{nullptr};
