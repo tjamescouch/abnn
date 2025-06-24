@@ -388,7 +388,7 @@ std::vector<bool> BrainEngine::run_one_pass()
          }
 
         //brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
-        logger_->accumulate_loss(loss);
+        logger_->accumulate_loss(baselineEMA, teacherRate);
         winPos = 0;
     }
 

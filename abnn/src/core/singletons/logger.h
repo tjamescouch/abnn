@@ -14,12 +14,12 @@ public:
                      const std::vector<float>& output);
 
     /* loss tracking */
-    void accumulate_loss(double loss);
+    void accumulate_loss(double loss, double teacherRate);
     void flush();             /* prints output matlab file */
 
 private:
     int  nIn_, nOut_;
-    std::ofstream mat_;
+    std::ofstream mat_, loss_;
 
     /* loss EMA */
     double ema_ = 0.0;

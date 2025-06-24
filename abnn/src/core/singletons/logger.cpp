@@ -2,11 +2,14 @@
 #include <filesystem>
 #include <iostream>
 #include <numeric>
+#include <vector>
 #include "constants.h"
 
 namespace fs = std::filesystem;
 const std::string filename      = "abnn_pass_in_progress.m";
 const std::string finalFilename = "abnn_pass.m";
+
+const std::string lossFilename = "loss.m";
 
 
 
@@ -20,10 +23,21 @@ Logger::Logger(int nIn, int nOut)
         std::cerr << "❌ cannot open " << p << '\n';
     else
         mat_ << "% ABNN animated session\n";
+
+    /* open loss trace file */
+    fs::path lp = fs::current_path() / lossFilename;
+    loss_.open(lp, std::ios::trunc);
+    if (!loss_)
+        std::cerr << "❌ cannot open " << lp << '\n';
+    else
+        loss_ << "% Pass,EMA_Loss\n";
 }
 
 /* dtor: close file */
-Logger::~Logger() { if(mat_) mat_.close(); }
+Logger::~Logger() {
+    if(loss_) loss_.close();
+    if(mat_) mat_.close();
+}
 
 /* animate one frame ------------------------------------------------------ */
 void Logger::log_samples(const std::vector<float>& in,
@@ -32,7 +46,7 @@ void Logger::log_samples(const std::vector<float>& in,
     if(!mat_) return;
     
     // input
-    mat_ << "clf;\nhold on;\nylim([-1 1]);\n";
+    mat_ << "clf;\nhold on;\nylim([0 1]);\n";
     
     mat_ << "xo = [ ";
     for(size_t i=0;i<nOut_;++i){ mat_<<i; mat_<<" "; }
@@ -60,19 +74,50 @@ void Logger::log_samples(const std::vector<float>& in,
 }
 
 /* loss EMA --------------------------------------------------------------- */
-void Logger::accumulate_loss(double loss)
+void Logger::accumulate_loss(double loss, double teacherRate)
 {
-
-    
-    
     if(step_==0) ema_ = loss;
     else         ema_ = beta_*ema_ + (1.0-beta_)*loss;
+    
+    
     ++step_;
-
-    //std::setprecision(5);
-    //std::cout << "✨ EMA-Loss: " << ema_ << " ❌ Raw loss: " << loss << " 📏 batch size " << EVENTS_PER_PASS << " 🕒 time [s]= " << batchMs / 1000.0f << " ⚡ Rate " << 1000.0f * EVENTS_PER_PASS / batchMs << std::endl;
     
     if(step_ % 10 == 0) flush();
+    
+    
+    
+    static std::vector<float> losses;
+    static std::vector<float> teacherRates;
+    
+    losses.push_back(loss);
+    teacherRates.push_back(teacherRate);
+    
+    
+    // input
+    loss_ << "clf;\nhold on;\nylim([0 1]);\n";
+    
+    loss_ << "t = [ ";
+    for(size_t i=0;i<losses.size();++i){ loss_<< i; loss_<<" "; }
+    loss_ << "];\n";
+    
+    loss_ << "l = [ ";
+    for(size_t i=0;i<losses.size();++i){ loss_<<losses[i]; loss_<<" "; }
+    loss_ << "];\n";
+    
+    loss_ << "r = [ ";
+    for(size_t i=0;i<teacherRates.size();++i){ loss_<<teacherRates[i]; loss_<<" "; }
+    loss_ << "];\n";
+
+
+    // output
+    loss_ << "title('Loss');\n";
+
+    loss_ << "scatter(t,l,[],[],[0,0,1]);\n";
+    loss_ << "scatter(t,r,[],[],[0,1,0]);\n";
+    loss_ << "hold off; pause(0.03);\n\n";
+    
+
+    loss_.flush();
 }
 
 void Logger::flush()
@@ -107,4 +152,3 @@ void Logger::flush()
 
 
 }
-
