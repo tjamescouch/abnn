@@ -250,7 +250,7 @@ std::vector<bool> BrainEngine::run_one_pass()
 
     for (auto r : smoothRate) maxObserved = std::max(maxObserved, r);
     maxObserved *= PEAK_DECAY;
-    for (auto& r : smoothRate) r = std::min(r / maxObserved, 1.f);
+    for (auto& r : smoothRate) r = std::min(10.f * r / maxObserved, 10.f);
     
     static int pass = 0;
     if (pass++ % 100 == 0)
@@ -282,7 +282,8 @@ std::vector<bool> BrainEngine::run_one_pass()
             loss += e * e;
         }
         loss /= nOut_;
-
+     
+        
         // Prepare reward pointer
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
 
