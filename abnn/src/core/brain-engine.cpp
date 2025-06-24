@@ -187,12 +187,12 @@ std::vector<bool> BrainEngine::run_one_pass()
     static float  teacherRate = 0.0;
     
     // pseudo-code
-    if (passNo % 2000 == 0 && teacherRate > 0.1)
-        teacherRate *= 0.9;         // 10 % cut instead of 33–50 %
+    if (passNo % 2000 == 0 && teacherRate >= 0.05)
+        teacherRate *= 0.92;
     
     
     bool lock = rewardBatchesSeen < MIN_BATCHES
-                && passNo < 20'000;          // ← add this clause
+                && passNo < 50'000;          // ← add this clause
 
     teacherRate = lock ? 1.0f : teacherRate;
 
@@ -375,7 +375,7 @@ std::vector<bool> BrainEngine::run_one_pass()
             
             if (adjustedReward < 0) adjustedReward *= 0.25f;
             
-            *rPtr = std::clamp(adjustedReward, -0.02f, 0.02f);  // final clamp
+            *rPtr = std::clamp(adjustedReward, -0.5f, 0.5f);    // wider clamp – allow stronger reward signal
             // ▲ EXP‑12 end ──────────────────────────────────────────────
          }
 

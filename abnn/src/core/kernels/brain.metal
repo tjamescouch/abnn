@@ -45,7 +45,7 @@ inline float rand01(uint s)
 #define HOME_WINDOW_MS    100.0f    // sliding window length in milliseconds
 #define TARGET_COUNT      (TARGET_RATE_HZ * HOME_WINDOW_MS * 1e-3f)
 #define ETA_HOME      1.0e-4f    /* homeostasis learning rate           */
-#define ETA_REWARD    3.0e-1f    /* reward modulation scale             */
+#define ETA_REWARD    3.0f       /* reward modulation scale – 10× to ensure visible loss drop */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
 #define ALPHA_RVAR    0.005f    /* EWMA factor for running reward variance */
 #define K_TAU_E       0.05f   /* decay per traversal for eligibility trace */
