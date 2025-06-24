@@ -140,6 +140,8 @@ void Brain::encode_traversal(MTL::CommandBuffer* cb)
     enc->setBytes(&tauPre,sizeof(uint32_t),6);
 
     float aLTP=_aLTP, aLTD=_aLTD, wMin= _wMin, wMax=_wMax;
+    float invEventsPerPass=(1.0f/EVENTS_PER_PASS);
+    
     enc->setBytes(&aLTP,sizeof(float),7);
     enc->setBytes(&aLTD,sizeof(float),8);
     enc->setBytes(&wMin,sizeof(float),9);
@@ -156,6 +158,7 @@ void Brain::encode_traversal(MTL::CommandBuffer* cb)
     enc->setBuffer(bufETrace_, 0, 19);
     enc->setBuffer(bufGain_, 0, 20);
     enc->setBuffer(bufBias_, 0, 21);
+    enc->setBytes(&invEventsPerPass,sizeof(float),22);
 
     const uint tg=256;
     enc->dispatchThreads(MTL::Size(((EVENTS_+tg-1)/tg)*tg,1,1),

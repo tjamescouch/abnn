@@ -19,8 +19,10 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <deque>          //  <-- for VAR‑stability history buffer
 
 
+constexpr uint64_t MIN_BATCHES = 5'000;
 
 namespace fs = std::filesystem;
 
@@ -163,6 +165,9 @@ std::vector<bool> BrainEngine::run_one_pass()
 {
     if (!stim_) return {};
     auto* pool = NS::AutoreleasePool::alloc()->init();
+    
+    static float    exploreScale    = 1.0f;          // current exploration gain
+    static bool     varStable       = false;         // flips once variance converges
 
     /* ---------- input & teacher spikes --------------------------- */
     const auto  in       = stim_->nextInput();
@@ -176,6 +181,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     uint32_t now = *static_cast<uint32_t*>(brain_->clock_buffer()->contents());
 
     /* ---------- teacher‑rate curriculum -------------------------- */
+    static uint64_t rewardBatchesSeen = 0;   // counts batches with hits>0
     static uint64_t passNo = 0;
     ++passNo;
     static float  teacherRate = 0.0;
@@ -192,17 +198,25 @@ std::vector<bool> BrainEngine::run_one_pass()
     else if (passNo < 50'000) teacherRate = 0.20f;
     else if (passNo < 55'000) teacherRate = 0.10f;
     else teacherRate = 0.05f;
+    
+    
+    bool lock = rewardBatchesSeen < MIN_BATCHES
+                && passNo < 20'000;          // ← add this clause
 
-    const uint32_t passFlag = (teacherRate >= 0.06f) ? PASS_TEACHER : PASS_REWARD;
+    teacherRate = lock ? 1.0f : teacherRate;
+
+    const uint32_t passFlag = (teacherRate >= 0.4f) ? PASS_TEACHER : PASS_REWARD;
 
     /* ---------- exploration scale (cooling) ---------------------- */
-    static float    exploreScale  = 1.0f;
-    static uint64_t rewardPasses  = 0;
-    if (passFlag == PASS_REWARD) {
+    static uint64_t rewardPasses = 0;
+    if (!varStable) {
+        // Hold exploration high until variance converges
+        exploreScale = std::max(exploreScale, 0.90f);
+    } else if (passFlag == PASS_REWARD) {
         ++rewardPasses;
-        if (rewardPasses > 5'000)             // 5 k passes grace period
+        if (rewardPasses > 1'000)                    // 1 k‑pass grace period
             exploreScale = std::max(0.30f, exploreScale * 0.99997f);
-    }   
+    }
 
     /* ---------- teacher forcing ---------------------------------- */
     for (uint32_t o = 0; o < nOut_; ++o) {
@@ -222,6 +236,11 @@ std::vector<bool> BrainEngine::run_one_pass()
     /* ---------- outputs & debug snapshot ------------------------- */
     const auto  spikes = brain_->read_outputs();
     const DBG_OUT d    = brain_->read_debug_outputs();
+
+    // Track reward‑eligible batches for teacher‑rate lock
+    if (passFlag == PASS_REWARD && d.rewardHits > 0)
+        ++rewardBatchesSeen;
+
     if (passNo % 100 == 0) {
         std::cout << "hits=" << d.rewardHits
                   << "  dWteach=" << d.dwTeacher * 1e-6
@@ -253,7 +272,12 @@ std::vector<bool> BrainEngine::run_one_pass()
     static float lastNoiseMultiplier = 1.0f;
     static bool   baselineInit = false;
     static uint32_t winPos = 0;
-    constexpr float kGain = 15.0f;
+    static float    emaVar          = 0.0f;          // running EMA of varS
+    static std::deque<float> emaVarHist;             // last‑30 EMA values
+    static float kGain = 15.0f;              // mutable to allow guard‑rail throttling
+    static double bestEmaLoss   = std::numeric_limits<double>::max();
+    static bool   inCooldown    = false;
+    static uint32_t cooldownCtr = 0;
 
     // Accumulate spikes over the window
     for (uint32_t i = 0; i < nOut_; ++i)
@@ -278,12 +302,27 @@ std::vector<bool> BrainEngine::run_one_pass()
             *rPtr = 0.0f;
         } else {
             // increase EMA responsiveness to reflect recent loss
-            constexpr float baselineAlpha = 0.5f;
+            constexpr float baselineAlpha = 0.1f;
             double     prevEMA = baselineEMA;
             baselineEMA = (1.0f - baselineAlpha) * baselineEMA + baselineAlpha * loss;
             std::cout << " rawLoss: " << loss << std::endl;
             /* use previous EMA so delta reflects *full* improvement */
             double delta = prevEMA - loss;       // positive = improvement
+
+            /* --- reward gain guard‑rail --------------------------- */
+            if (baselineEMA < bestEmaLoss) bestEmaLoss = baselineEMA;
+            if (!inCooldown && baselineEMA > 1.15 * bestEmaLoss) {
+                kGain       *= 0.25f;          // throttle to 25 %
+                inCooldown   = true;
+                cooldownCtr  = 5'000;          // events, not passes
+            }
+            if (inCooldown) {
+                if (cooldownCtr-- == 0) {      // restore when timer expires
+                    kGain      *= 4.0f;
+                    inCooldown  = false;
+                }
+            }
+
             float rawReward = static_cast<float>(kGain * delta);
 
 
@@ -315,6 +354,22 @@ std::vector<bool> BrainEngine::run_one_pass()
             }
             varS /= nOut_;  varT /= nOut_;  covST /= nOut_;
 
+            /* ---  VAR‑stability gate  ------------------------------------ */
+            constexpr float VAR_ALPHA      = 0.10f;              // EMA smoothing
+            constexpr size_t VAR_WINDOW_SZ = 30;                 // history length
+            emaVar = (1.0f - VAR_ALPHA) * emaVar + VAR_ALPHA * varS;
+            emaVarHist.push_back(emaVar);
+            if (emaVarHist.size() > VAR_WINDOW_SZ)
+                emaVarHist.pop_front();
+
+            if (emaVarHist.size() == VAR_WINDOW_SZ && !varStable) {
+                float vMin = *std::min_element(emaVarHist.begin(), emaVarHist.end());
+                float vMax = *std::max_element(emaVarHist.begin(), emaVarHist.end());
+                float vMean = std::accumulate(emaVarHist.begin(), emaVarHist.end(), 0.f) / VAR_WINDOW_SZ;
+                if ((vMax - vMin) / (vMean + 1e-6f) < 0.10f)      // <10 % spread
+                    varStable = true;
+            }
+
             float corr = covST / (std::sqrt(varS*varT) + 1e-6f);   // ‑1…1 true sign
             float corrMult = std::clamp(corr, -1.f, 1.f);          // keep sign
 
@@ -325,7 +380,10 @@ std::vector<bool> BrainEngine::run_one_pass()
             lastNoiseMultiplier = corrMult;
 
             float adjustedReward = rawReward * corrMult;
-            *rPtr = std::clamp(adjustedReward, -0.12f, 0.12f);  // final clamp
+            
+            if (adjustedReward < 0) adjustedReward *= 0.25f;
+            
+            *rPtr = std::clamp(adjustedReward, -0.02f, 0.02f);  // final clamp
             // ▲ EXP‑12 end ──────────────────────────────────────────────
          }
 
@@ -340,7 +398,8 @@ std::vector<bool> BrainEngine::run_one_pass()
     if (passFlag == PASS_TEACHER) accTeach += d.dwTeacher * 1e-6;
     else                          accRew   += d.dwReward  * 1e-6;
     if (++summaryCtr == 100) {
-        std::cout << "♥ dwTeach=" << accTeach
+        std::cout << "♥ pass " << passNo
+                  << " dwTeach=" << accTeach
                   << "  dwRew="   << accRew
                   << "  outSpikes="   << d.outSpikes
                   << "  rHits="   << d.rewardHits
@@ -348,6 +407,8 @@ std::vector<bool> BrainEngine::run_one_pass()
                   << " 🏷 tRate=" << teacherRate
                   << " 🏷 kGain=" << kGain
                   << " 🔎 explore="  << exploreScale
+                  << " reward batches=" << rewardBatchesSeen
+                  << " passFlag=" << passFlag
                   << " 🔉 var=" << lastVarSpike
                   << " mult=" << lastNoiseMultiplier
                   << std::endl;

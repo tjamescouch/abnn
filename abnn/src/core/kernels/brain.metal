@@ -86,9 +86,10 @@ kernel void monte_carlo_traversal(
     constant float&      exploreScale [[ buffer(16)]],   /*  ◀ new  */
     constant uint&       nInput       [[ buffer(17)]],   /*  ◀ new  */
     constant uint&       nOutput      [[ buffer(18)]],   /*  ◀ new  */
-    device float*      eTrace       [[ buffer(19)]],   /* per‑synapse eligibility */
-      device const float*  gainBuf      [[ buffer(20) ]],
-      device const float*  biasBuf      [[ buffer(21) ]],
+    device float*      eTrace         [[ buffer(19)]],   /* per‑synapse eligibility */
+    device const float*  gainBuf      [[ buffer(20) ]],
+    device const float*  biasBuf      [[ buffer(21)]],
+    constant float&      invEventsPerPass [[ buffer(22) ]],
     uint3  tPos [[thread_position_in_threadgroup]],
     uint3  gPos [[thread_position_in_grid]],
     uint3  tgSz [[threads_per_threadgroup]])
@@ -193,7 +194,7 @@ kernel void monte_carlo_traversal(
 
     dW = clamp(dW, -0.05f, 0.05f);
 
-    float R    = *reward;
+    float R    = (*reward) * invEventsPerPass;   // reward normalised per‑pass
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
     dW += ETA_REWARD * (R - rBar) * trace;
 
