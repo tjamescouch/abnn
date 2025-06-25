@@ -21,8 +21,8 @@
 #include <iomanip>
 #include <deque>          //  <-- for VAR‑stability history buffer
 
-constexpr float EXPECTED_MAX   = 10.0f;   // current stimulus range
-constexpr float TEACHER_FLOOR  = 0.01f;   // see note below
+
+constexpr float TEACHER_FLOOR  = 0.005f;   // EXP‑14: lower floor → less injected noise
 constexpr float TEACHER_RATE_FLOOR = 0.05f;   // minimum allowed teacherRate
 constexpr uint64_t MIN_BATCHES = 5'000;
 
@@ -170,6 +170,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     
     static float    exploreScale    = 1.0f;          // current exploration gain
     static bool     varStable       = false;         // flips once variance converges
+    constexpr float COOL_RATE = 0.99998f;      // slower cooling – keeps exploration useful
 
     /* ---------- input & teacher spikes --------------------------- */
     const auto  in       = stim_->nextInput();
@@ -215,7 +216,7 @@ std::vector<bool> BrainEngine::run_one_pass()
             /* keep some stochasticity but stop further cooling */
             exploreScale = std::max(0.40f, exploreScale);
         } else if (rewardPasses > 1'000) {         // 1 k‑pass grace period
-            exploreScale = std::max(0.30f, exploreScale * 0.99997f);
+            exploreScale = std::max(0.20f, exploreScale * COOL_RATE);
         }
     }
 
@@ -225,12 +226,14 @@ std::vector<bool> BrainEngine::run_one_pass()
         float p = (expected[o] / EXPECTED_MAX) * teacherRate;
 
         // Add a floor so every class still gets a few teacher spikes
-        p = std::clamp(p + TEACHER_FLOOR * teacherRate,
-                       0.0f, 1.0f);
+        p = std::clamp(p + TEACHER_FLOOR, 0.0f, 1.0f);
 
         if (uni(rng) < p && (now - lf[nIn_ + o] > 1))
             lf[nIn_ + o] = now;
     }
+    
+    
+
 
     /* ---------- GPU traversal ------------------------------------ */
     auto cb = commandQueue_->commandBuffer();
@@ -277,7 +280,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     /* --- adaptive Z‑score rescaling (robust to outliers) ---------- */
     static float mu = 0.f, sigma2 = 1.f;          // EWMA mean & variance
     constexpr float Z_ALPHA = 0.01f;              // ≈100‑pass half‑life
-    constexpr float SIGMA_SCALE = 1.2f;           // option‑A: stretch dynamic range
+    constexpr float SIGMA_SCALE = 1.5f;           // option‑A: stretch dynamic range
 
     /* compute mean and variance of current rates */
     float m = std::accumulate(smoothRate.begin(), smoothRate.end(), 0.f)
@@ -291,11 +294,13 @@ std::vector<bool> BrainEngine::run_one_pass()
     sigma2 = (1.f - Z_ALPHA) * sigma2 + Z_ALPHA * v;
     float sigma = std::sqrt(sigma2) + 1e-6f;      // avoid div‑by‑zero
 
-    /* map roughly ±1.5 σ into [0,10] via tanh for graceful saturation */
+    /* map roughly ±1.5 σ into [0,1] via tanh for graceful saturation */
     for (auto& r : smoothRate) {
         float z = (r - mu) / (SIGMA_SCALE * sigma);   // ±1.5σ → ±1
-        r = 5.f * (std::tanh(z) + 1.f);
+        r = 0.5f * EXPECTED_MAX * (std::tanh(z) + 1.f);              // 0 … 1
     }
+    
+    
     
     static int pass = 0;
     if (pass++ % 100 == 0)
@@ -310,7 +315,7 @@ std::vector<bool> BrainEngine::run_one_pass()
     static uint32_t winPos = 0;
     static float    emaVar          = 0.0f;          // running EMA of varS
     static std::deque<float> emaVarHist;             // last‑30 EMA values
-    static float kGain = 15.0f;              // mutable to allow guard‑rail throttling
+    static float kGain = 1.5f;              // mutable to allow guard‑rail throttling
     constexpr float kGainBase = 5.0f;              // base gain when tRate = 1
     static double bestEmaLoss   = std::numeric_limits<double>::max();
     static bool   inCooldown    = false;
@@ -328,8 +333,7 @@ std::vector<bool> BrainEngine::run_one_pass()
             loss += e * e;
         }
         loss /= nOut_;
-     
-        
+
         // Prepare reward pointer
         float* rPtr = static_cast<float*>(brain_->reward_buffer()->contents());
 
@@ -366,7 +370,6 @@ std::vector<bool> BrainEngine::run_one_pass()
             }
 
             float rawReward = static_cast<float>(kGain * delta);
-
 
             // ▼ EXP‑12 begin ─────────────────────────────────────────────
             /* --- accumulate teacher counts over the same window ------ */
@@ -427,9 +430,46 @@ std::vector<bool> BrainEngine::run_one_pass()
             
             *rPtr = std::clamp(adjustedReward, -0.5f, 0.5f);    // wider clamp – allow stronger reward signal
             // ▲ EXP‑12 end ──────────────────────────────────────────────
-         }
+        }
 
         //brain_->reward_buffer()->didModifyRange({0, sizeof(float)});
+
+        /* =========================================================
+           Output‑layer gain / bias auto‑calibration (noise reducer)
+           ---------------------------------------------------------
+           A slow EW gradient step nudges each output's affine
+           transform  y = g*x + b  so that mean spike‑rate matches
+           the teacher target.  This reduces static bias and helps
+           reward‑mode convergence without affecting hidden weights.
+         ========================================================= */
+        {
+            static std::vector<float> gainBufCPU(nOut_, 1.0f);
+            static std::vector<float> biasBufCPU(nOut_, 0.0f);
+            constexpr float LR_GAIN = 1e-4f;   // EXP‑21: halve step – smoother bias/gain
+            constexpr float LR_BIAS = 1e-4f;
+
+            for (uint32_t i = 0; i < nOut_; ++i) {
+                float err  = expected[i] - smoothRate[i];   // signed
+                /* multiplicative update for gain keeps sign positive */
+                gainBufCPU[i] += LR_GAIN * err * smoothRate[i];
+                biasBufCPU[i] += LR_BIAS * err;
+
+                /* keep parameters in reasonable range */
+                gainBufCPU[i] = std::clamp(gainBufCPU[i], 0.5f, 2.0f);
+                biasBufCPU[i] = std::clamp(biasBufCPU[i], -5.0f, 5.0f);
+            }
+
+            /* copy to GPU buffers */
+            std::memcpy(brain_->gain_buffer()->contents(),
+                        gainBufCPU.data(),
+                        nOut_ * sizeof(float));
+            std::memcpy(brain_->bias_buffer()->contents(),
+                        biasBufCPU.data(),
+                        nOut_ * sizeof(float));
+            //brain_->gain_buffer()->didModifyRange({0, nOut_ * sizeof(float)});
+            //brain_->bias_buffer()->didModifyRange({0, nOut_ * sizeof(float)});
+        }
+
         logger_->accumulate_loss(baselineEMA, teacherRate);
         winPos = 0;
     }

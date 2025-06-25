@@ -12,6 +12,7 @@
 #define FILTER_TAU 0.02
 #define USE_FIR true
 #define dT_SEC 0.0009
+#define EXPECTED_MAX   1.0f   // current stimulus range
 
 #define _aLTP 0.15f
 #define _aLTD 0.075f

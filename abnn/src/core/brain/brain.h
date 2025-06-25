@@ -74,6 +74,8 @@ public:
     MTL::Buffer* reward_buffer()      const { return bufReward_;    }
     MTL::Buffer* budget_buffer()      const { return bufBudget_;    }
     MTL::Buffer* trace_buffer()      const { return bufETrace_;    }
+    MTL::Buffer* gain_buffer()      const { return bufGain_;    }
+    MTL::Buffer* bias_buffer()      const { return bufBias_;    }
     
     void setTeacherRate(double teacherRate) { teacherRate_ = teacherRate; }
     void setExploreScale(double exploreScale) { exploreScale_ = exploreScale; }

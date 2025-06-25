@@ -46,7 +46,7 @@ void Logger::log_samples(const std::vector<float>& in,
     if(!mat_) return;
     
     // input
-    mat_ << "clf;\nhold on;\nylim([0 10]);\n";
+    mat_ << "clf;\nhold on;\nylim([0 1]);\n";
     
     mat_ << "xo = [ ";
     for(size_t i=0;i<nOut_;++i){ mat_<<i; mat_<<" "; }
@@ -101,7 +101,7 @@ void Logger::accumulate_loss(double loss, double teacherRate)
     loss_ << "];\n";
     
     loss_ << "l = [ ";
-    for(size_t i=0;i<losses.size();++i){ loss_<<losses[i]; loss_<<" "; }
+    for(size_t i=0;i<losses.size();++i){ loss_<< 10.0f * losses[i]; loss_<<" "; }
     loss_ << "];\n";
     
     loss_ << "r = [ ";

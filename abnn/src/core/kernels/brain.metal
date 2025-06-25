@@ -45,16 +45,17 @@ inline float rand01(uint s)
 #define HOME_WINDOW_MS    100.0f    // sliding window length in milliseconds
 #define TARGET_COUNT      (TARGET_RATE_HZ * HOME_WINDOW_MS * 1e-3f)
 #define ETA_HOME      1.0e-4f    /* homeostasis learning rate           */
-#define ETA_REWARD    3.0f       /* reward modulation scale – 10× to ensure visible loss drop */
-#define ETA_REWARD_HID (ETA_REWARD * 0.3f)   // weaker reward on hidden synapses
+/* ↓ EXP‑21: calmer reward & lower exploration floor */
+#define ETA_REWARD    1.0f           /* ↓  from 1.5  : reduces output jitter               */
+#define ETA_REWARD_HID (ETA_REWARD * 0.05f)   /* 5 % of output reward for hidden synapses  */
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
 #define ALPHA_RVAR    0.005f    /* EWMA factor for running reward variance */
-#define K_TAU_E       0.05f   /* decay per traversal for eligibility trace */
+#define K_TAU_E       0.10f   // faster eligibility‑trace decay
 #define ETA_L2        5.0e-4f   /* mild L2 decay for output synapses */
-#define kMaxSpikes    2048 
+#define kMaxSpikes    2048
 
 #define OUT_CAP        2048u
-#define EXPL_FLOOR_OUT 0.60f
+#define EXPL_FLOOR_OUT 0.30f         /* ↓  from 0.60 : fewer forced output spikes          */
 
 /* ===================================================================== *
    monte_carlo_traversal
