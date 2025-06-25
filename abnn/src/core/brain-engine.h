@@ -52,8 +52,6 @@ public:
 
 
 private:
-    float maxObserved = 10.0f;     // initialize to expected plateau
-
     /* single synchronous simulation pass */
     std::vector<bool> run_one_pass();
 

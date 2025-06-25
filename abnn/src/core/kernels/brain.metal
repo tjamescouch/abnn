@@ -194,7 +194,7 @@ kernel void monte_carlo_traversal(
     float dW = fired ? (aLTP * (1.f - s.w))
                      : (-ltd * s.w);
 
-    dW = clamp(dW, -0.05f, 0.05f);
+    dW = clamp(dW, -0.025f, 0.025f);
 
     float R    = (*reward) * invEventsPerPass;   // reward normalised per‑pass
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
