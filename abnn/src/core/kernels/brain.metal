@@ -58,26 +58,22 @@ inline float rand01(uint s)
 #define EXPL_FLOOR_OUT 0.30f         /* ↓  from 0.60 : fewer forced output spikes          */
 
 /* ===================================================================== *
-   monte_carlo_traversal
+   monte_carlo_traversal – Rev‑STDP‑ΔT  (2025‑06‑25)
    ---------------------------------------------------------------------
-   • per-TG clock cache  (tgNow)
-   • unique time-stamp per thread (now  = tgNow + tPos.x)
-   • reward/debug counters
-   • exploration boost that is:
-         – linear in w
-         – higher (×2) for synapses that end on output neurons
-         – scaled by a runtime parameter   exploreScale  (buffer-16)
-   • writes pre-synaptic last-fire ONLY when the synapse actually fired
+   Adds timing–based STDP:
+       Δw_STDP  =  { +aLTP·e^(−Δt/τpot) ·(1−w)   if Δt > 0  (pre→post)
+                   { −aLTD·e^( Δt/τdep) ·w       if Δt < 0  (post→pre)
+   where           Δt = t_post − t_pre      (signed, in clock ticks)
+   τpot / τdep come from the existing tau_pre / tau_vis kernel arguments.
  * ===================================================================== */
-
 kernel void monte_carlo_traversal(
     device       SynapsePacked* syn   [[ buffer(0) ]],
     device atomic_uint*  lastF        [[ buffer(1) ]],
-    device atomic_uint*  lastV        [[ buffer(2) ]],          /* per-neuron spike count buffer */
+    device atomic_uint*  lastV        [[ buffer(2) ]],
     device atomic_uint*  clock        [[ buffer(3) ]],
     constant uint&       nSyn         [[ buffer(4) ]],
-    constant uint&       tau_vis      [[ buffer(5) ]],
-    constant uint&       tau_pre      [[ buffer(6) ]],
+    constant uint&       tau_vis      [[ buffer(5) ]],  // τ_depress
+    constant uint&       tau_pre      [[ buffer(6) ]],  // τ_potentiate
     constant float&      aLTP         [[ buffer(7) ]],
     constant float&      aLTD         [[ buffer(8) ]],
     constant float&      wMin         [[ buffer(9) ]],
@@ -85,14 +81,14 @@ kernel void monte_carlo_traversal(
     device atomic_uint*  budget       [[ buffer(11)]],
     device const float*  reward       [[ buffer(12)]],
     device atomic_float* rBarA        [[ buffer(13)]],
-    device atomic_float* rVarA        [[ buffer(14) ]],   /* running reward variance */
+    device atomic_float* rVarA        [[ buffer(14)]],
     device DBG*          dbg          [[ buffer(15)]],
     constant uint&       passType     [[ buffer(16)]],
-    constant float&      exploreScale [[ buffer(17)]],   /*  ◀ new  */
-    constant uint&       nInput       [[ buffer(18)]],   /*  ◀ new  */
-    constant uint&       nOutput      [[ buffer(19)]],   /*  ◀ new  */
-    device float*      eTrace         [[ buffer(20)]],   /* per‑synapse eligibility */
-    device const float*  gainBuf      [[ buffer(21) ]],
+    constant float&      exploreScale [[ buffer(17)]],
+    constant uint&       nInput       [[ buffer(18)]],
+    constant uint&       nOutput      [[ buffer(19)]],
+    device float*        eTrace       [[ buffer(20)]],
+    device const float*  gainBuf      [[ buffer(21)]],
     device const float*  biasBuf      [[ buffer(22)]],
     constant float&      invEventsPerPass [[ buffer(23) ]],
     uint3  tPos [[thread_position_in_threadgroup]],
@@ -101,72 +97,73 @@ kernel void monte_carlo_traversal(
 {
     const uint tid = gPos.x;
     if (tid >= nSyn) return;
-    
-    /* ── shared clock ------------------------------------------------ */
+
+    /* ───────────────────────── Clock ──────────────────────────── */
     threadgroup uint tgNow = 0;
     if (tPos.x == 0)
         tgNow = atomic_load_explicit(clock, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    uint now = tgNow + tPos.x;                  /* unique per thread */
+    uint now = tgNow + tPos.x;                // unique per thread
 
-    /* ── debug: reward-hit counter ---------------------------------- */
+    /* ───────────────────── Debug book‑keeping ─────────────────── */
     if (tPos.x == 0 && passType == PASS_REWARD)
         atomic_fetch_add_explicit(&dbg->rewardHits, 1u, memory_order_relaxed);
 
     SynapsePacked s = syn[tid];
-    
-    /* --- eligibility trace (decay) ------------------------------- */
+
+    /* === NEW ‑‑ time stamps for Δt‑STDP ========================= */
+    const uint tsPre  = atomic_load_explicit(&lastF[s.src], memory_order_relaxed);
+    const uint tsPost = atomic_load_explicit(&lastF[s.dst], memory_order_relaxed);
+    int        deltaT = int(tsPost) - int(tsPre);          // signed
+
+    /* fall back to 0 when we have no history yet                    */
+    if (tsPre == 0u || tsPost == 0u) deltaT = 0;
+
+    /* ------------- eligibility trace (decay) -------------------- */
     float trace = eTrace[tid];
-    trace *= (1.0f - K_TAU_E);      // simple exponential decay
+    trace *= (1.0f - K_TAU_E);               // simple exponential decay
 
-    bool fromOutNeuron = (s.src >= nInput) && (s.src < nInput + nOutput);
+    const bool fromOutNeuron = (s.src >= nInput) && (s.src < nInput + nOutput);
+    const bool isOutSyn      = (s.dst >= nInput) && (s.dst < nInput + nOutput);
 
-    /* helpers ------------------------------------------------------- */
-    bool isOutSyn = (s.dst >= nInput) && (s.dst < nInput + nOutput);
-
+    /* helper to advance global clock once per thread -------------- */
 #define ONE_TICK()                       \
     if (tid == 0)                        \
         atomic_fetch_add_explicit(clock, \
             CLOCK_INC, memory_order_relaxed)
 
-    //* quick gates ---------------------------------------------------- */
-
+    /* quick gates: destination refractory period ------------------ */
     uint ld = atomic_load_explicit(&lastF[s.dst], memory_order_relaxed);
     bool dstBlock = (now - ld <= REFRACTORY);
 
-    /* NEW: disable dst block for outputs in reward mode */
+    /* In reward mode we keep outputs always eligible -------------- */
     if (dstBlock && !(passType == PASS_REWARD && isOutSyn)) {
         ONE_TICK(); return;
     }
 
-
-    /* ----- spike probability -------------------------------------- */
+    /* ----------- spike probability & sampling -------------------- */
     float p;
     if (passType == PASS_REWARD) {
         float pRaw  = s.w * exploreScale * 8.0f;
-        float floor = fromOutNeuron ? EXPL_FLOOR_OUT /* 0.60 */ : 0.0f;
+        float floor = fromOutNeuron ? EXPL_FLOOR_OUT : 0.0f;
         p = clamp(max(pRaw, floor), 0.f, 1.f);
-    } else {                                           // PASS_TEACHER
+    } else {
         p = clamp(s.w * s.w * 1.3f, 0.f, 1.f);
     }
-    
-    /* === per-output gain / bias =================================== */
-    if (isOutSyn)           // dst is in output layer
-    {
-        uint o = s.dst - nInput;            // 0 … nOutput-1
-        float gOut = gainBuf[o];
-        float bOut = biasBuf[o];
-        p = clamp(p * gOut + bOut, 0.0f, 1.0f);
+
+    /* per‑output gain/bias affine --------------------------------- */
+    if (isOutSyn) {
+        uint o = s.dst - nInput;
+        p = clamp(p * gainBuf[o] + biasBuf[o], 0.0f, 1.0f);
     }
 
     bool fired = (p > rand01(tid ^ now));
-    
-    /*  Lazy refill: first thread that sees 0 puts it back to full */
-    uint rem   = atomic_load_explicit(&budget[tid], memory_order_relaxed);
+
+    /* global spike‑budget race ------------------------------------ */
+    uint rem = atomic_load_explicit(&budget[tid], memory_order_relaxed);
     if (rem == 0u)
         atomic_store_explicit(&budget[tid], kMaxSpikes, memory_order_relaxed);
 
-    /* ----- fire-winner race ----------------------- */
     if (fired) {
         uint allow = fromOutNeuron ? OUT_CAP : MAX_SPIKES;
         uint old   = atomic_fetch_sub_explicit(budget, 1u, memory_order_relaxed);
@@ -174,93 +171,94 @@ kernel void monte_carlo_traversal(
             fired = false;
     }
 
-    /* ----- suppress hidden spikes ----------------- */
+    /* suppress hidden spikes during reward ------------------------ */
     if (!fromOutNeuron && passType == PASS_REWARD)
         fired = false;
 
-    /* update trace with fresh Hebbian tag */
-    if (fired)
-        trace += 1.0f;              // tag this synapse for reward credit
-
+    if (fired) trace += 1.0f;
     if (isOutSyn && fired)
-        atomic_fetch_add_explicit(&dbg->outSpikes, 1u,
-                                  memory_order_relaxed);
+        atomic_fetch_add_explicit(&dbg->outSpikes, 1u, memory_order_relaxed);
 
-    /* plasticity core ------------------------------------------- */
-    /* compute dW --------------------------------------------------- */
+    /* ============================================================= *
+       P L A S T I C I T Y   C O R E   (timing‑based STDP)
+     * ============================================================= */
+    float dW = 0.0f;
+
+    /* ---- choose effective potentiation/depression gains --------- */
     float aLTP_eff = aLTP;
     if (passType == PASS_REWARD && isOutSyn)
-        aLTP_eff = 0.30f;          // 2× potentiation only on outputs in reward
-    
-    float ltd = aLTD;
-    if (passType == PASS_REWARD && isOutSyn) ltd = 0.0f;   // protect targets
-    float dW = fired ? (aLTP * (1.f - s.w))
-                     : (-ltd * s.w);
+        aLTP_eff = 0.30f;                  // keep existing boost
 
-    float cap = isOutSyn ? 0.025f : 0.015f;   // tighter cap for hidden synapses
-    dW = clamp(dW, -cap, cap);
-    /* --- L2 regularisation on output synapses --------------------- */
+    float ltd = aLTD;
+    if (passType == PASS_REWARD && isOutSyn)
+        ltd = 0.0f;                        // protect targets
+
+    /* ---- timing‑dependent component ----------------------------- */
+    if (deltaT > 0) {                      // pre before post  ⇒ potentiate
+        float scale = exp(-float(deltaT) / float(tau_pre));
+        dW += aLTP_eff * scale * (1.0f - s.w);
+    } else if (deltaT < 0) {               // post before pre ⇒ depress
+        float scale = exp( float(deltaT) / float(tau_vis)); // deltaT negative
+        dW -= ltd * scale * s.w;
+    }
+    /* deltaT == 0 → no STDP contribution                           */
+
+    /* ---- output L2 regularisation (unchanged) ------------------- */
     if (isOutSyn)
         dW -= ETA_L2 * s.w;
 
-    float R    = (*reward) * invEventsPerPass;   // reward normalised per‑pass
+    /* ---- reward‑modulated three‑factor term (unchanged) --------- */
+    float R    = (*reward) * invEventsPerPass;
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
     float rVar = atomic_load_explicit(rVarA, memory_order_relaxed);
-
-    float Rctr  = R - rBar;                          // centre
-    float Rnorm = Rctr * rsqrt(rVar + 1e-6f);        // variance‑norm
-
-    float eta = isOutSyn ? ETA_REWARD : ETA_REWARD_HID;
+    float Rctr = R - rBar;
+    float Rnorm = Rctr * rsqrt(rVar + 1e-6f);
+    float eta   = isOutSyn ? ETA_REWARD : ETA_REWARD_HID;
     dW += eta * Rnorm * trace;
 
-    if (tid == 0) {
+    if (tPos.x == 0) {                     // update reward stats exactly once
         float newBar = rBar + ALPHA_RBAR * Rctr;
         float newVar = rVar + ALPHA_RVAR * (Rctr * Rctr - rVar);
         atomic_store_explicit(rBarA, newBar, memory_order_relaxed);
         atomic_store_explicit(rVarA, newVar, memory_order_relaxed);
     }
 
-    /* homeostasis --------------------------------------------------- */
-    /* homeostasis: frequency-based sliding window */
-    uint preCount  = atomic_load_explicit(&lastV[s.src],  memory_order_relaxed);
-    uint postCount = atomic_load_explicit(&lastV[s.dst],  memory_order_relaxed);
+    /* ---- homeostatic drift (unchanged) -------------------------- */
+    uint preCount  = atomic_load_explicit(&lastV[s.src], memory_order_relaxed);
+    uint postCount = atomic_load_explicit(&lastV[s.dst], memory_order_relaxed);
     float avgCount = 0.5f * (float(preCount) + float(postCount));
     float relErr   = (TARGET_COUNT - avgCount) / TARGET_COUNT;
     dW += ETA_HOME * relErr * s.w;
 
-    /* debug Δw ------------------------------------------------------ */
+    /* ---- clamp, apply, and debug Σ|Δw| -------------------------- */
+    float cap = isOutSyn ? 0.025f : 0.015f;
+    dW = clamp(dW, -cap, cap);
+
     if (tPos.x == 0) {
         uint scaled = uint(fabs(dW) * 1e7f);
         if (passType == PASS_REWARD)
-            atomic_fetch_add_explicit(&dbg->dwReward,  scaled,
-                                      memory_order_relaxed);
+            atomic_fetch_add_explicit(&dbg->dwReward, scaled, memory_order_relaxed);
         else
-            atomic_fetch_add_explicit(&dbg->dwTeacher, scaled,
-                                      memory_order_relaxed);
+            atomic_fetch_add_explicit(&dbg->dwTeacher, scaled, memory_order_relaxed);
     }
 
-    /* weight update ------------------------------------------------- */
+    /* ---- write updated weight ----------------------------------- */
     s.w = clamp(s.w + dW, wMin, wMax);
     syn[tid] = s;
 
-    // update per-neuron spike count
+    /* ---- per‑neuron spike & timestamp bookkeeping --------------- */
     if (fired) {
         atomic_fetch_add_explicit(&lastV[s.src], 1u, memory_order_relaxed);
         atomic_fetch_add_explicit(&lastV[s.dst], 1u, memory_order_relaxed);
-    }
-
-    /* timestamps ---------------------------------------------------- */
-    if (fired) {
         atomic_store_explicit(&lastF[s.src], now, memory_order_relaxed);
         atomic_store_explicit(&lastF[s.dst], now, memory_order_relaxed);
     }
 
-    /* write back updated eligibility trace */
+    /* ---- persist eligibility trace ------------------------------ */
     eTrace[tid] = trace;
 
     ONE_TICK();
 }
-
 
 
 
