@@ -46,13 +46,15 @@ inline float rand01(uint s)
 #define TARGET_COUNT      (TARGET_RATE_HZ * HOME_WINDOW_MS * 1e-3f)
 #define ETA_HOME      1.0e-4f    /* homeostasis learning rate           */
 #define ETA_REWARD    3.0f       /* reward modulation scale – 10× to ensure visible loss drop */
+#define ETA_REWARD_HID (ETA_REWARD * 0.3f)   // weaker reward on hidden synapses
 #define ALPHA_RBAR    0.005f     /* EWMA for running reward average     */
 #define ALPHA_RVAR    0.005f    /* EWMA factor for running reward variance */
 #define K_TAU_E       0.05f   /* decay per traversal for eligibility trace */
+#define ETA_L2        5.0e-4f   /* mild L2 decay for output synapses */
 #define kMaxSpikes    2048 
 
 #define OUT_CAP        2048u
-#define EXPL_FLOOR_OUT 0.80f
+#define EXPL_FLOOR_OUT 0.60f
 
 /* ===================================================================== *
    monte_carlo_traversal
@@ -194,7 +196,11 @@ kernel void monte_carlo_traversal(
     float dW = fired ? (aLTP * (1.f - s.w))
                      : (-ltd * s.w);
 
-    dW = clamp(dW, -0.025f, 0.025f);
+    float cap = isOutSyn ? 0.025f : 0.015f;   // tighter cap for hidden synapses
+    dW = clamp(dW, -cap, cap);
+    /* --- L2 regularisation on output synapses --------------------- */
+    if (isOutSyn)
+        dW -= ETA_L2 * s.w;
 
     float R    = (*reward) * invEventsPerPass;   // reward normalised per‑pass
     float rBar = atomic_load_explicit(rBarA, memory_order_relaxed);
@@ -203,7 +209,8 @@ kernel void monte_carlo_traversal(
     float Rctr  = R - rBar;                          // centre
     float Rnorm = Rctr * rsqrt(rVar + 1e-6f);        // variance‑norm
 
-    dW += ETA_REWARD * Rnorm * trace;
+    float eta = isOutSyn ? ETA_REWARD : ETA_REWARD_HID;
+    dW += eta * Rnorm * trace;
 
     if (tid == 0) {
         float newBar = rBar + ALPHA_RBAR * Rctr;
