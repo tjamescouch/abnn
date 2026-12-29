@@ -1,33 +1,30 @@
 # sensory-encoders-and-tasks
 
-spike-train encoders, stimulus providers, and closed-loop sensorimotor tasks converting continuous signals, text streams, 2d sketches, control arenas, and compact digit shards into sparse afferent spikes.
+spike-train encoders, stimulus generators, and closed-loop sensorimotor arenas converting continuous waveforms, 2d sketches, control observations, and compact digit shards into sparse afferent spikes.
 
 ## state
 
-- stimulus clock, phase sweep state, input channel dimension (`nInput`), and expected target channel dimension (`nOutput`)
-- character vocabulary bijections (`char2idx`, `idx2char`) and randomized text corpus window cursors (`TextCrawler`)
-- smoothed output firing-rate filters (`RateFilter`, `OutputRateFilter`), adaptive z-score normalization statistics (`mu`, `sigma2`), and sliding-window spike / target accumulators
-- interactive 2d canvas stroke buffer (`16 x 16`), procedural foraging and cortical pong arena state, and compact quantized micro-mnist shard buffers (`320` balanced `16 x 16` 4-bit digits in `viewer/micro-mnist.mjs`, `< 56 kb`)
+- stimulus clock, phase sweep cursor, afferent channel count, and readout channel count
+- smoothed readout firing-rate filters, adaptive z-score normalization statistics, and sliding-window spike and target accumulators
+- interactive `16 x 16` `2`D drawing pad buffer, closed-loop Cortical Pong and `2`D chemotactic foraging arena state, and quantized micro-MNIST digit buffer (`320` balanced `16 x 16` 4-bit digits, `< 56 KB`)
 
 ## capabilities
 
-- generate deterministic or phase-jumped continuous functional waveforms (`FunctionalDataset`, `WaveformTask`) and inject calibrated poisson input spike trains into the afferent neuron slice at `INPUT_RATE_HZ`
-- tokenize character corpora (`CharacterTokenizer`) and sample fixed-length text sequences (`TextCrawler`) for sequence-driven stimulus experiments [partial: tokenizer and crawler classes compile in `abnn/src/`, while active `ViewDelegate` wires `FunctionalDataset` by default]
-- smooth binary output spike vectors through exponential / fir rate filtering and adaptive z-score `tanh` rescaling into `[0, EXPECTED_MAX]`, and auto-calibrate per-output `gain` and `bias` toward target mean firing rates
-- encode live user strokes from an interactive 2d drawing pad into both poisson rate-coded and `.sel`-derived first-spike latency-coded afferent bursts
-- step closed-loop procedural foraging and cortical pong control arenas where motor population spike counts steer the agent or paddle and collisions emit phasic scalar dopamine rewards or punishments
-- stream compact sub-64-kilobyte micro-mnist digit shards over static http for zero-backend classification training without fetching 56 mb raw idx binaries in the browser
+- encode live pointer strokes from the `16 x 16` `2`D drawing pad into both Poisson rate-coded and `.sel`-derived first-spike latency-coded afferent bursts
+- step closed-loop Cortical Pong and `2`D chemotactic foraging arenas where motor population spike counts steer the paddle or agent and intercepts, nutrient beacons, or hazards emit phasic `+REWARD` or `-PUNISH` dopamine pulses
+- stream compact sub-`64 KB` micro-MNIST digit shards over static HTTP for client-side classification conditioning without loading `56 MB` raw IDX binaries
+- generate deterministic or phase-jumped continuous sinusoid waveforms and smooth binary readout spikes through exponential rate filtering and adaptive z-score rescaling
+- run the native C++ desktop `FunctionalDataset` MNIST/waveform harness and character sequence crawlers (`abnn/src/`) [deprecated: superseded by zero-backend .sel-to-WebGPU spiking arena]
 
 ## interfaces
 
 exposes:
-- `StimulusProvider` (`nextInput`, `nextExpected`, `time`), `FunctionalDataset`, `CharacterTokenizer`, `TextCrawler`, and `RateFilter` in `abnn/src/`
-- browser encoder and task modules (`viewer/tasks.mjs` and `viewer/micro-mnist.mjs`) exposing poisson/latency encoders, 2d drawing pad adapter, foraging/pong arenas, waveform benchmark, and streaming micro-mnist loader
+- browser spike encoders and closed-loop task modules (`viewer/tasks.mjs` and `viewer/micro-mnist.mjs`) for Cortical Pong, `2`D drawing pad, `2`D foraging, phase-shifted waveforms, and micro-MNIST streaming
 
 depends on:
-- [spiking-membrane-and-stdp](spiking-membrane-and-stdp.md) for afferent spike injection, output spike readout, and scalar reward delivery
+- [spiking-membrane-and-stdp](spiking-membrane-and-stdp.md) for afferent spike injection, readout spike counting, and scalar dopamine delivery
 
 ## invariants
 
-- poisson and latency spike encoders emit spikes strictly within `[0, nInput)` and never mutate hidden or output timestamps directly
-- browser tasks never ship or fetch the 56 mb raw `abnn/datasets/mnist/*-ubyte` blobs; the browser digit corpus (`viewer/micro-mnist.mjs`) fits under `64 kb` uncompressed (`< 1 mb` total pages bundle)
+- Poisson and first-spike latency encoders emit spikes strictly within the afferent neuron slice and never mutate hidden or readout timestamps directly
+- browser tasks never ship or fetch the `56 MB` raw `abnn/datasets/mnist/*-ubyte` blobs; the browser digit shard fits under `64 KB` uncompressed (`< 1 MB` total Pages bundle)

@@ -1,31 +1,32 @@
 # spiking-workbench
 
-zero-backend github pages cortical bench instrument (`viewer/index.html`) rendering a 60 fps million-synapse cortical activity sheet, phosphor spike-raster scope, synaptic weight-matrix inspector, aria population controls, and live dopamine reward triggers.
+zero-backend cortical bench instrument (`viewer/index.html`) rendering a 60 fps million-synapse cortical voltage sheet, phosphor spike-raster oscilloscope, synaptic weight inspector, frame-paced live population telemetry, and phasic dopamine triggers.
 
 ## state
 
-- active network and task configuration (neuron populations, synapse groups, membrane mode, stdp time constants, homeostatic target rate, compute backend toggle, and selected sensory task), shareable via url hash fragments
-- active inspection view (`CORTICAL SHEET`, `WEIGHT MATRIX`, `ELIGIBILITY & DOPAMINE FIELD`), active oscilloscope channel (`SPIKE RASTER`, `DOPAMINE & dW_rew TRACE`, `READOUT RATES & EMA LOSS`), hovered or keyboard-focused neuron population or synapse group, and live dopamine reward trace history
-- native macos `MTK::View` window and matlab `.m` animation / loss trace logs (`abnn_pass.m`, `loss.m`) in the desktop prototype
+- active network and task configuration (neuron populations, synapse groups, membrane mode, STDP time constants, homeostatic target rate, compute backend override, and selected sensory task), persisted in shareable URL hash fragments
+- active spatial view (`CORTICAL SHEET`, `WEIGHT MATRIX`, `ELIGIBILITY & DOPAMINE FIELD`), active oscilloscope trace (`SPIKE RASTER`, `DOPAMINE & dW_rew TRACE`, `READOUT RATES & EMA LOSS`), focused population or synapse group, frame-paced telemetry counters, and phasic dopamine trace history
 
 ## capabilities
 
-- open a native macos metal window (`AppDelegate`, `ViewDelegate`) that runs `BrainEngine` asynchronously and streams animated target-versus-output scatter frames and ema-loss histories to matlab scripts (`Logger`)
-- render a 60 fps `1,000,000`-synapse 2d cortical activity sheet (`64 x 64` hidden sheet flanked by `16 x 16` afferent and `8 x 8` readout sheets) on webgpu showing real-time membrane potentials, travelling spike waves, and homeostatic threshold readouts
-- render a calibrated `10 x 8` division phosphor spike-raster and firing-rate scope paired with an interactive synaptic weight-matrix and eligibility-trace histogram inspector
-- expose every neuron population (`[data-population]`) and projection group (`[data-synapse-group]`) as keyboard-focusable dom controls with full aria roles, labels, pressed states, and live telemetry readouts (`Hz`, `CV`, `mean w`, `|eTrace|`, `EMA loss`)
-- provide live `+REWARD` and `-PUNISH` phasic dopamine buttons (plus `[R]` and `[P]` keyboard shortcuts) that inject immediate scalar neuromodulatory pulses into the active eligibility trace field while plotting the decaying dopamine and `dWrew` trace
+- render a `60 FPS` `1,000,000`-synapse `2`D cortical activity sheet (`64 x 64` excitatory/inhibitory hidden sheet flanked by `16 x 16` afferent and `8 x 8` readout sheets) on WebGPU (`~0.18 ms` per compute pass) showing live membrane potentials, travelling spike waves, and homeostatic thresholds
+- render a calibrated `10 x 8`-division phosphor spike-raster and dopamine oscilloscope paired with an interactive synaptic weight-matrix and eligibility-trace histogram inspector
+- update live per-population and per-projection DOM telemetry (`Hz`, `CV`, mean weight, mean eligibility magnitude, pass timing, and `EMA` loss) on a frame-count throttle across both even and odd simulation ticks, with full keyboard focus and ARIA roles (`[data-population]`, `[data-synapse-group]`)
+- trigger immediate phasic `+REWARD` (`[R]`) and `-PUNISH` (`[P]`) scalar neuromodulatory pulses into the active eligibility trace field while plotting the decaying dopamine and weight-update trace
+- export and import binary `model.bnn` flat-buffer checkpoints and switch cleanly between WebGPU (`1,000,000` synapses) and Web Worker CPU fallback (`65,536` synapses) in Settings
+- open the archival macOS `MTK::View` window and stream `.m` MATLAB scatter/loss scripts (`abnn.xcodeproj`) [deprecated: superseded by zero-backend .sel-to-WebGPU spiking arena]
 
 ## interfaces
 
 exposes:
-- static zero-backend browser workbench at `viewer/index.html` (`viewer/app.mjs`, `viewer/plot.mjs`) running client-side via es modules and webgpu compute shaders, with an automatic scaled cpu web-worker fallback (`65,536` synapses) and manual `WebGPU / CPU` settings toggle
-- macos desktop application target (`abnn.xcodeproj`) and browser settings modal with binary `model.bnn` checkpoint save/load actions
+- static zero-backend browser workbench at `viewer/index.html` (`viewer/app.mjs`, `viewer/plot.mjs`) deployable directly to GitHub Pages
+- Settings modal for `WebGPU / CPU` backend selection and binary `model.bnn` checkpoint save and load
 
 depends on:
-- [spiking-membrane-and-stdp](spiking-membrane-and-stdp.md) and [sensory-encoders-and-tasks](sensory-encoders-and-tasks.md)
+- [spiking-membrane-and-stdp](spiking-membrane-and-stdp.md)
+- [sensory-encoders-and-tasks](sensory-encoders-and-tasks.md)
 
 ## invariants
 
-- gpu simulation dispatches and cpu fallback stepping never block pointer drawing, `+REWARD / -PUNISH` button actuation, or keyboard focus traversal on `[data-population]` and `[data-synapse-group]` controls
-- what is drawn on the cortical sheet, spike raster, weight matrix, and reward trace reads directly from the active simulation buffers rather than synthetic decorative animations
+- GPU compute dispatches and CPU worker stepping never block pointer drawing, `+REWARD / -PUNISH` actuation, or keyboard focus traversal across population and synapse-group controls
+- every trace on the cortical sheet, spike raster, weight matrix, reward oscilloscope, and population ledger reads directly from live simulation buffers rather than decorative synthetic animations
