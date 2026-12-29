@@ -1,23 +1,25 @@
 # constraints
 
-## single source of spiking & plasticity dynamics
+global mathematical-source, flat-buffer, asset-budget, and accessibility invariants for abnn.
 
-> write membrane differential equations (lif and izhikevich), homeostatic threshold adaptation, stdp timing kernels, eligibility trace decay, and three-factor dopamine update laws once in `sel/spiking.sel` for the browser workbench; compile them into committed standalone modules (`viewer/spiking.sel.mjs` and `viewer/spiking.wgsl.mjs`) rather than hand-duplicating shader math across javascript and wgsl.
+## single source of spiking and plasticity dynamics
 
-- keep all neuron and synapse state in flat, contiguous, gpu-aligned typed buffers (`16`-byte `SynapsePacked` records and contiguous `Float32Array` / `Uint32Array` state vectors) with zero per-neuron heap objects or pointer chasing.
+> write membrane differential equations (lif and izhikevich), homeostatic threshold adaptation, stdp timing kernels, eligibility trace decay, and three-factor dopamine update laws once in `sel/spiking.sel`; compile them into committed standalone modules (`viewer/spiking.sel.mjs` and `viewer/spiking.wgsl.mjs`) rather than hand-duplicating shader math across javascript and wgsl.
 
-## zero-backend browser & asset budget
+- store all neuron and synapse state in flat, contiguous, GPU-aligned typed buffers (`16`-byte packed synapse records of `uint32 src`, `uint32 dst`, `float32 weight`, `float32 sign/flags` plus contiguous `Float32Array` and `Uint32Array` state vectors) with zero per-neuron heap objects or pointer chasing
 
-- run the entire web workbench (`viewer/index.html`) client-side from static files on github pages with zero runtime server, python backend, or build-step requirement at page load.
-- never load or fetch the `56 mb` raw `abnn/datasets/mnist/*-ubyte` binary blobs in the browser; use procedural stimuli (2d drawing pad, waveforms, foraging/pong arenas) or quantized micro-mnist shards under `1 mb` total transfer.
-- sustain `60 fps` cortical sheet and phosphor raster rendering at `1,000,000` synapses on webgpu-capable desktop gpus, and provide a responsive web-worker cpu fallback when webgpu is unavailable.
+## zero-backend browser and asset budget
 
-## native macos archive compatibility
+- run the entire web workbench (`viewer/index.html`) client-side from static files on GitHub Pages with zero runtime server, Python backend, or build-step requirement at page load
+- never load or fetch the `56 MB` raw `abnn/datasets/mnist/*-ubyte` binary blobs in the browser; use procedural stimuli (`2`D drawing pad, waveforms, foraging and pong arenas) or quantized micro-MNIST shards under `64 KB` (`< 1 MB` total Pages bundle)
+- execute `1,000,000`-synapse `16`-byte WebGPU compute passes in `~0.18 ms/pass` (`60 FPS` cortical sheet and phosphor raster rendering) on WebGPU-capable desktop GPUs, and provide an automatic `65,536`-synapse Web Worker CPU fallback when WebGPU is unavailable
 
-- preserve the existing c++17 + `metal-cpp` macos source tree (`abnn/src/`, `abnn.xcodeproj`, `metal-cpp/`) as the native apple silicon event-driven reference prototype alongside the browser workbench.
+## archival macos metal prototype
 
-## scientific honesty & accessibility
+- retain the legacy C++17 and `metal-cpp` macOS source tree (`abnn/src/`, `abnn.xcodeproj`, `metal-cpp/`) only as a historical desktop archive rather than extending new features on it
 
-- present experimental loss, firing-rate `CV`, weight distributions, and reward-correlation metrics transparently without claiming unproven biological equivalence or production benchmark guarantees.
-- maintain a high-contrast bench-instrument aesthetic (`#0a0a0a` ground, calibrated phosphor graticule, monospace telemetry) with keyboard-operable `[data-population]`, `[data-synapse-group]`, and `+REWARD / -PUNISH` aria controls.
-- license all original code, `.sel` specifications, and documentation under mit (`LICENSE.txt`).
+## scientific honesty and accessibility
+
+- present experimental loss, firing-rate `CV`, weight distributions, and reward-correlation metrics transparently from live simulation buffers without claiming unproven biological equivalence
+- maintain a high-contrast bench-instrument aesthetic (`#0a0a0a` ground, calibrated phosphor graticule, monospace telemetry) with keyboard-operable population, synapse-group, and `+REWARD / -PUNISH` ARIA controls
+- license all original code, `.sel` specifications, and documentation under MIT (`LICENSE`) while preserving third-party notices (`THIRD_PARTY_NOTICES.md`)
