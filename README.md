@@ -3,7 +3,15 @@
 > [!WARNING]
 > **Experimental Research Instrument — Scientific Honesty Notice.** This repository pairs an archival C++17 + Apple Metal event-driven spiking neural network prototype (`abnn/src/`) with a zero-backend Selection Calculus (`.sel`) to WebGPU browser spiking cortical arena (`viewer/index.html`). All loss curves, firing-rate `CV` statistics, synaptic weight histograms, and three-factor dopamine traces read live flat simulation buffers; no biological equivalence or production benchmark claims are asserted.
 
-**Live Browser Workbench:** [https://tjamescouch.github.io/abnn/](https://tjamescouch.github.io/abnn/)
+**[Open Live Browser Workbench (`tjamescouch.github.io/abnn`) →](https://tjamescouch.github.io/abnn/)**
+
+<p align="center">
+  <a href="https://tjamescouch.github.io/abnn/">
+    <img src="viewer/hero.png" width="100%" alt="ABNN zero-backend browser workbench showing the 64x64 excitatory/inhibitory cortical voltage sheet, Cortical Pong reflex arena, and 64-channel phosphor spike-raster and dopamine oscilloscope">
+  </a>
+</p>
+
+*Live headless-Chrome capture of `viewer/index.html`: 1,000,000 packed synapses across a `64 × 64` cortical voltage sheet (`IN 16×16` → `EXC/INH 64×64` → `OUT 8×8`), closed-loop Cortical Pong reflex arena, and `10 × 8` phosphor spike-raster & phasic dopamine oscilloscope.*
 
 ---
 
@@ -14,7 +22,7 @@ ABNN combines two flat-buffer GPU execution targets sharing the same `16`-byte p
 1. **Zero-Backend `.sel`-to-WebGPU Browser Cortical Arena (`sel/spiking.sel` → `viewer/`)**
    - **Single Mathematical Source (`sel/spiking.sel`):** Leaky Integrate-and-Fire (LIF exact exponential Euler + analytical spike latency), Izhikevich two-stage RK2 membrane & recovery dynamics, adaptive homeostatic threshold drift, pair-based `Δt`-STDP with soft weight bounds, discrete exponential eligibility trace (`eTrace`) decay, and variance-normalized three-factor phasic dopamine updates (`Δw = η · R_norm · eTrace`) are written once in Selection Calculus and lowered via `sel2metal` (`scripts/lower_sel.mjs`) into `viewer/spiking.sel.mjs` and `viewer/spiking.wgsl.mjs`.
    - **Million-Synapse WebGPU Compute + Web-Worker CPU Fallback (`viewer/engine.mjs`, `viewer/worker.mjs`):** Scales to `1,000,000` packed synapses across a `64 × 64` excitatory/inhibitory 2D cortical sheet (`1/(d² + 1)` spatial recurrent connectivity + dense afferent/readout projections) at 60 FPS on WebGPU, degrading automatically to a non-blocking `65,536`-synapse `Float32Array` Web Worker when WebGPU is unavailable (with a manual `WebGPU / CPU` toggle and binary `model.bnn` save/load in **SETTINGS**).
-   - **Zero-Blob Sensory Encoders & Closed-Loop Tasks (`viewer/tasks.mjs`, `< 260 KB` total Pages bundle):**
+   - **Zero-Blob Sensory Encoders & Closed-Loop Tasks (`viewer/tasks.mjs`):**
      - **Cortical Pong Reflex Arena:** Closed-loop motor population spikes (`UP` / `DOWN`) steer the cortical paddle and trigger phasic `+REWARD` / `−PUNISH` dopamine pulses on ball intercepts and misses.
      - **Interactive 2D Sensory Drawing Pad (`16 × 16`):** Live pointer drawing with Poisson rate coding and `.sel`-derived first-spike latency coding.
      - **Embodied 2D Foraging Arena:** Four-quadrant chemotactic steering toward nutrient beacons (`+REWARD`) and away from noxious hazards (`−PUNISH`).
@@ -61,4 +69,4 @@ Canonical system architecture and behavioral specifications live in [`owl/produc
 
 ## 4 · License
 
-MIT (`LICENSE.txt`).
+[MIT](LICENSE). Archival macOS third-party headers (`metal-cpp` under Apache-2.0, `fkYAML` under MIT) are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
