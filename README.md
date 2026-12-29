@@ -1,5 +1,8 @@
 ABNN – Reward‑Modulated Spiking Neural Network
 
+> [!WARNING]
+> **Experimental Research Archive — Nothing Is Proven Here.** This repository contains early, exploratory prototypes shared strictly for curiosity and historical context. No mathematical, empirical, or production claims are proven or guaranteed, and the code is not actively maintained.
+
 A biologically inspired SNN written in modern C++17 and Metal
 
 ABNN (Artificial Biological Neural Network) learns via event‑driven Monte‑Carlo traversal, per‑synapse STDP, homeostatic plasticity, and a scalar reward signal.  All data live in flat GPU‑friendly buffers so the same binary can run on a Mac laptop or crunch millions of synaptic events per second on an M‑series desktop GPU.
