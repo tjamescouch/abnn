@@ -805,7 +805,9 @@ fn renormalize_clock(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 export async function requestWebGpuDevice() {
   if (!globalThis.navigator?.gpu) return null;
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  const adapter =
+    (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })) ??
+    (await navigator.gpu.requestAdapter());
   if (!adapter) return null;
   const wantedStorage = Math.min(adapter.limits.maxStorageBufferBindingSize, 256 * 1024 * 1024);
   const wantedBuf = Math.min(adapter.limits.maxBufferSize, 256 * 1024 * 1024);

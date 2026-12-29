@@ -1255,6 +1255,7 @@ globalThis.__ABNN__ = {
 
 // ---- Main 60 FPS Render & Simulation Loop ----
 let lastFrameTs = performance.now();
+let domFrameCounter = 0;
 
 async function mainLoop(nowTs) {
   const dtFrame = Math.max(1, nowTs - lastFrameTs);
@@ -1272,7 +1273,7 @@ async function mainLoop(nowTs) {
   renderTaskArena();
   renderPrimaryStage();
   renderScopeStage();
-  if ((state.tick & 3) === 0) updateTelemetryDom();
+  if ((domFrameCounter++ & 3) === 0) updateTelemetryDom();
 
   requestAnimationFrame(mainLoop);
 }

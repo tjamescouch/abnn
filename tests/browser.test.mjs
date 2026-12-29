@@ -144,6 +144,22 @@ test('Headless Chrome: 0 console errors, ARIA controls, dopamine excursion, and 
     assert.equal(got.popAriaOk, true);
     assert.equal(got.synAriaOk, true);
 
+    // Live #ledger banner and #popMeta-* firing rate DOM readouts must update cleanly (never stuck at '— syn' or all 0.0 Hz!)
+    const expectedSynStr = got.nSynapses.toLocaleString();
+    assert.ok(
+      got.ledgerText?.includes(`${expectedSynStr} syn`) && !got.ledgerText.includes('— FPS'),
+      `Expected #ledger to show "${expectedSynStr} syn · <N> FPS", got: ${JSON.stringify(got.ledgerText)}`
+    );
+    const totalPopHz =
+      (got.popMetaHz?.input || 0) +
+      (got.popMetaHz?.output || 0) +
+      (got.popMetaHz?.hidExc || 0) +
+      (got.popMetaHz?.hidInh || 0);
+    assert.ok(
+      (got.popMetaHz?.input || 0) > 0 && totalPopHz > 1.0,
+      `Expected live non-zero firing rates in #popMeta-*, got: ${JSON.stringify(got.popMetaHz)}`
+    );
+
     // +REWARD increases dopamine immediately; -PUNISH decreases it immediately
     assert.ok(
       got.dopamineExcursion.rAfterReward > got.dopamineExcursion.rBefore + 0.8,
@@ -165,6 +181,10 @@ test('Headless Chrome: 0 console errors, ARIA controls, dopamine excursion, and 
       `Browser must never fetch raw abnn/datasets/mnist files: ${requestedPaths.join(', ')}`
     );
 
+    console.log(
+      `  [Workbench DOM] activeBackend=${got.activeBackend} · ledger="${got.ledgerText}" · ` +
+      `popHz=${JSON.stringify(got.popMetaHz)}`
+    );
     // WebGPU WGSL vs CPU flat-buffer parity check (when WebGPU adapter is available on machine)
     if (got.gpuParity?.available) {
       assert.equal(got.gpuParity.nanCount, 0, 'Zero NaN/Inf values allowed in WebGPU buffers');

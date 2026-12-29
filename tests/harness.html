@@ -146,6 +146,15 @@ async function main() {
     const popAriaOk = popBtns[2].getAttribute('aria-pressed') === 'true' && popBtns[2].hasAttribute('aria-label');
     const synAriaOk = synBtns[2].getAttribute('aria-pressed') === 'true' && synBtns[2].hasAttribute('aria-label');
 
+    // Capture live DOM telemetry (#ledger and #popMeta-*) to guarantee DOM readouts update on both WebGPU (2 steps/frame) and CPU!
+    const ledgerText = doc.querySelector('#ledger')?.textContent?.trim() || '';
+    const popMetaHz = {
+      input: parseFloat(doc.querySelector('#popMeta-input')?.textContent || '0'),
+      output: parseFloat(doc.querySelector('#popMeta-output')?.textContent || '0'),
+      hidExc: parseFloat(doc.querySelector('#popMeta-hid-exc')?.textContent || '0'),
+      hidInh: parseFloat(doc.querySelector('#popMeta-hid-inh')?.textContent || '0'),
+    };
+
     // Verify +REWARD and -PUNISH immediate dopamine trace excursions
     const rBefore = win.__ABNN__.state.dopamine;
     doc.querySelector('#rewardBtn').click();
@@ -201,6 +210,8 @@ async function main() {
         synCount: synBtns.length,
         popAriaOk,
         synAriaOk,
+        ledgerText,
+        popMetaHz,
         dopamineExcursion: { rBefore, rAfterReward, rAfterPunish },
         canvasInk: { inkSheet, inkScope, inkTask },
         gpuParity,
