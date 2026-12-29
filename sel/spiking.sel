@@ -1,0 +1,199 @@
+-- Spiking membrane dynamics, STDP eligibility traces, homeostatic adaptation,
+-- and three-factor phasic dopamine plasticity in Selection Calculus (.sel).
+-- Every differential equation, discrete membrane integrator, timing-dependent
+-- STDP window, eligibility decay, homeostatic threshold/rate law, and reward-gated
+-- weight update of abnn's browser workbench is written once here and lowered
+-- via sel2metal into viewer/spiking.sel.mjs and viewer/spiking.wgsl.mjs.
+
+clamp_val(x, lo, hi) = min(max(x, lo), hi)
+
+-- 1. Leaky Integrate-and-Fire (LIF) Membrane Dynamics -----------------------
+-- Continuous law: tau_m * dV/dt = -(V - v_rest) + R_m * I
+-- Exact exponential Euler step over dt (valid for constant I over [t, t+dt]
+-- and matching closed-form analytical solution to machine precision):
+--   V_inf = v_rest + r_m * i_ext
+--   V_sub = V_inf + (v - V_inf) * exp(-dt / tau_m)
+
+lif_dvdt(v, i_ext, v_rest, r_m, tau_m) = ((0.0 - (v - v_rest)) + r_m * i_ext) / tau_m
+
+lif_v_sub(v, i_ext, dt, v_rest, r_m, tau_m) =
+  v_inf + (v - v_inf) * exp((0.0 - dt) / tau_m)
+  where v_inf = v_rest + r_m * i_ext
+
+-- Refractory-aware LIF step with adaptive homeostatic threshold v_th:
+-- If refrac_rem > 0, membrane holds at v_reset and refrac_rem decrements by dt.
+-- Otherwise integrate v_sub; if v_sub >= v_th, emit spike = 1.0, reset v = v_reset,
+-- and arm refractory timer = tau_ref.
+lif_step_v(v, i_ext, refrac_rem, v_th, dt, v_rest, v_reset, r_m, tau_m) =
+  (refrac_rem > 0.0) * v_reset +
+  (refrac_rem <= 0.0) * ((v_sub >= v_th) * v_reset + (v_sub < v_th) * v_sub)
+  where v_sub = lif_v_sub(v, i_ext, dt, v_rest, r_m, tau_m)
+
+lif_step_spike(v, i_ext, refrac_rem, v_th, dt, v_rest, r_m, tau_m) =
+  (refrac_rem <= 0.0) * (v_sub >= v_th)
+  where v_sub = lif_v_sub(v, i_ext, dt, v_rest, r_m, tau_m)
+
+lif_step_refrac(v, i_ext, refrac_rem, v_th, dt, v_rest, r_m, tau_m, tau_ref) =
+  (refrac_rem > 0.0) * max(0.0, refrac_rem - dt) +
+  (refrac_rem <= 0.0) * ((v_sub >= v_th) * tau_ref)
+  where v_sub = lif_v_sub(v, i_ext, dt, v_rest, r_m, tau_m)
+
+-- Analytical first-spike latency for constant suprathreshold current (R_m * I > V_th - V_rest):
+lif_spike_latency(v0, i_ext, v_rest, v_th, r_m, tau_m) =
+  tau_m * log((v_inf - v0) / max(v_inf - v_th, 1e-9))
+  where v_inf = v_rest + r_m * i_ext
+
+-- 2. Izhikevich Quadratic Integrate-and-Fire + Recovery Dynamics ------------
+-- Continuous law (Izhikevich 2003, mV and ms):
+--   dv/dt = 0.04 * v^2 + 5 * v + 140 - u + I
+--   du/dt = a * (b * v - u)
+--   if v >= v_peak (30 mV): v <- c, u <- u + d
+-- Integrated with 2-stage midpoint / RK2 sub-stepping (2 half-steps of RK2 = 4 evaluations)
+-- for crisp numerical stability and high accuracy against reference RK4.
+
+izh_dv(v, u, i_ext) = 0.04 * v * v + 5.0 * v + 140.0 - u + i_ext
+izh_du(v, u, a, b) = a * (b * v - u)
+
+izh_rk2_v(v, u, i_ext, h, a, b) =
+  v + h * izh_dv(vm, um, i_ext)
+  where vm = v + 0.5 * h * izh_dv(v, u, i_ext)
+        um = u + 0.5 * h * izh_du(v, u, a, b)
+
+izh_rk2_u(v, u, i_ext, h, a, b) =
+  u + h * izh_du(vm, um, a, b)
+  where vm = v + 0.5 * h * izh_dv(v, u, i_ext)
+        um = u + 0.5 * h * izh_du(v, u, a, b)
+
+-- Two half-steps of RK2 over dt (h = 0.5 * dt) with spike peak detection at v_peak:
+izh_sub_v(v, u, i_ext, dt, a, b) =
+  izh_rk2_v(v1, u1, i_ext, 0.5 * dt, a, b)
+  where v1 = min(izh_rk2_v(v, u, i_ext, 0.5 * dt, a, b), 60.0)
+        u1 = izh_rk2_u(v, u, i_ext, 0.5 * dt, a, b)
+
+izh_sub_u(v, u, i_ext, dt, a, b) =
+  izh_rk2_u(v1, u1, i_ext, 0.5 * dt, a, b)
+  where v1 = min(izh_rk2_v(v, u, i_ext, 0.5 * dt, a, b), 60.0)
+        u1 = izh_rk2_u(v, u, i_ext, 0.5 * dt, a, b)
+
+izh_step_spike(v, u, i_ext, v_peak, dt, a, b) =
+  (vn >= v_peak) * 1.0
+  where vn = izh_sub_v(v, u, i_ext, dt, a, b)
+
+izh_step_v(v, u, i_ext, v_peak, dt, a, b, c) =
+  (vn >= v_peak) * c + (vn < v_peak) * vn
+  where vn = izh_sub_v(v, u, i_ext, dt, a, b)
+
+izh_step_u(v, u, i_ext, v_peak, dt, a, b, d) =
+  (vn >= v_peak) * (un + d) + (vn < v_peak) * un
+  where vn = izh_sub_v(v, u, i_ext, dt, a, b)
+        un = izh_sub_u(v, u, i_ext, dt, a, b)
+
+-- 3. Homeostatic Threshold & Firing-Rate Adaptation -------------------------
+-- Exponential moving firing rate r_hat (Hz) and intrinsic threshold adaptation:
+--   r_next = r_hat * exp(-dt / tau_rate) + spike * (1000.0 / tau_rate)
+--   v_th_next = clamp(v_th + eta_th * (r_next - target_hz) * dt + spike * th_jump, v_th_min, v_th_max)
+
+homeo_rate_step(r_hat, spike, dt, tau_rate) =
+  r_hat * exp((0.0 - dt) / tau_rate) + spike * (1000.0 / tau_rate)
+
+homeo_th_step(v_th, r_hat, spike, dt, target_hz, eta_th, th_jump, v_th_min, v_th_max) =
+  clamp_val(v_th + eta_th * (r_hat - target_hz) * dt + spike * th_jump, v_th_min, v_th_max)
+
+-- Synaptic homeostatic drift matching brain.metal:
+--   rel_err = (target_rate - avg_rate) / max(target_rate, 1e-6)
+--   dw_homeo = eta_home * rel_err * w
+homeo_syn_dw(w, pre_rate, post_rate, target_rate, eta_home) =
+  eta_home * ((target_rate - 0.5 * (pre_rate + post_rate)) / max(target_rate, 1e-6)) * w
+
+-- 4. Pair-Based Timing STDP & Eligibility Trace (`eTrace`) ------------------
+-- Matches brain.metal Rev-STDP-DeltaT with soft weight bounds:
+--   delta_t = t_post - t_pre (signed, ms or ticks)
+--   if delta_t > 0 (pre before post => LTP): +a_ltp * exp(-delta_t / tau_pre) * (w_max - w)
+--   if delta_t < 0 (post before pre => LTD): -a_ltd * exp( delta_t / tau_vis) * (w - w_min)
+--   if delta_t == 0: 0
+
+stdp_pair_dw(delta_t, w, a_ltp, a_ltd, tau_pre, tau_vis, w_min, w_max) =
+  (delta_t > 0.0) * (a_ltp * exp((0.0 - abs(delta_t)) / tau_pre) * max(0.0, w_max - w)) -
+  (delta_t < 0.0) * (a_ltd * exp((0.0 - abs(delta_t)) / tau_vis) * max(0.0, w - w_min))
+
+-- Discrete exponential eligibility trace decay and causal/anti-causal tagging:
+--   e_decayed = trace * (1.0 - k_tau_e)
+--   e_next = clamp(e_decayed + tag_gain * stdp_kernel + co_spike, -trace_max, trace_max)
+etrace_decay(trace, k_tau_e) = trace * (1.0 - k_tau_e)
+
+etrace_step(trace, k_tau_e, delta_t, w, a_ltp, a_ltd, tau_pre, tau_vis, w_min, w_max, co_spike, trace_max) =
+  clamp_val(
+    trace * (1.0 - k_tau_e) +
+    stdp_pair_dw(delta_t, w, a_ltp, a_ltd, tau_pre, tau_vis, w_min, w_max) +
+    co_spike,
+    0.0 - trace_max,
+    trace_max
+  )
+
+-- 5. Three-Factor Variance-Normalized Dopamine Plasticity -------------------
+-- Matches brain.metal & OWL invariants:
+--   r_ctr  = reward - r_bar
+--   r_norm = r_ctr / sqrt(r_var + 1e-6)
+--   dw_raw = dw_stdp + eta_rew * r_norm * trace + dw_homeo - is_out * eta_l2 * w
+--   dw     = clamp(dw_raw, -dw_cap, dw_cap)     (0.025 output, 0.015 hidden)
+--   w_next = clamp(w + dw, w_min, w_max)
+
+reward_norm(reward, r_bar, r_var) =
+  (reward - r_bar) / sqrt(max(r_var, 0.0) + 1e-6)
+
+reward_bar_step(reward, r_bar, alpha_rbar) =
+  r_bar + alpha_rbar * (reward - r_bar)
+
+reward_var_step(reward, r_bar, r_var, alpha_rvar) =
+  r_var + alpha_rvar * ((reward - r_bar) * (reward - r_bar) - r_var)
+
+synapse_three_factor_dw(
+  w, trace, delta_t, reward, r_bar, r_var,
+  pre_rate, post_rate, target_rate,
+  a_ltp, a_ltd, tau_pre, tau_vis,
+  eta_rew, eta_home, eta_l2, is_out,
+  w_min, w_max
+) =
+  clamp_val(dw_raw, 0.0 - cap, cap)
+  where dw_stdp = stdp_pair_dw(delta_t, w, a_ltp, a_ltd, tau_pre, tau_vis, w_min, w_max)
+        r_n = reward_norm(reward, r_bar, r_var)
+        dw_rew = eta_rew * r_n * trace
+        dw_hom = homeo_syn_dw(w, pre_rate, post_rate, target_rate, eta_home)
+        dw_l2 = is_out * eta_l2 * w
+        dw_raw = dw_stdp + dw_rew + dw_hom - dw_l2
+        cap = is_out * 0.025 + (1.0 - is_out) * 0.015
+
+synapse_three_factor_w(
+  w, trace, delta_t, reward, r_bar, r_var,
+  pre_rate, post_rate, target_rate,
+  a_ltp, a_ltd, tau_pre, tau_vis,
+  eta_rew, eta_home, eta_l2, is_out,
+  w_min, w_max
+) =
+  clamp_val(
+    w + synapse_three_factor_dw(
+      w, trace, delta_t, reward, r_bar, r_var,
+      pre_rate, post_rate, target_rate,
+      a_ltp, a_ltd, tau_pre, tau_vis,
+      eta_rew, eta_home, eta_l2, is_out,
+      w_min, w_max
+    ),
+    w_min,
+    w_max
+  )
+
+-- 6. Output Rate Filtering & Affine Gain/Bias Calibration -------------------
+rate_iir_step(r_prev, raw, dt_sec, tau_sec) =
+  r_prev + (dt_sec / (tau_sec + dt_sec)) * (raw - r_prev)
+
+zscore_tanh_map(r, mu, sigma2, expected_max) =
+  0.5 * expected_max * (tanh_z + 1.0)
+  where z = (r - mu) / (1.5 * (sqrt(max(sigma2, 0.0)) + 1e-6))
+        e2 = exp(2.0 * clamp_val(z, -10.0, 10.0))
+        tanh_z = (e2 - 1.0) / (e2 + 1.0)
+
+affine_gain_step(gain, expected, smooth_rate, lr_gain) =
+  clamp_val(gain + lr_gain * (expected - smooth_rate) * smooth_rate, 0.5, 2.0)
+
+affine_bias_step(bias, expected, smooth_rate, lr_bias) =
+  clamp_val(bias + lr_bias * (expected - smooth_rate), -5.0, 5.0)

@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a0a0a">
+<title>ABNN — Million-Synapse Reward-Modulated Spiking Cortical Arena</title>
+<meta name="description" content="Zero-backend Selection Calculus (.sel) to WebGPU spiking cortical workbench with LIF/Izhikevich membrane dynamics, STDP eligibility traces, homeostatic adaptation, and phasic dopamine gating.">
+<link rel="canonical" href="https://tjamescouch.github.io/abnn/">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0a0a0a;color:#e5e5e5;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:hidden}
+#app{display:grid;grid-template-rows:42px auto minmax(0,1fr) 24px;height:100vh;height:100dvh}
+header{display:flex;align-items:center;gap:7px;padding:0 12px;border-bottom:1px solid #1f1f23;background:#0a0a0a;overflow-x:auto;scrollbar-width:none}
+.brand{font-weight:700;letter-spacing:1.8px;color:#fff;font-size:12.5px;white-space:nowrap}
+.brand span{color:#777;font-weight:400}
+.sep{width:1px;height:16px;background:#232328;flex:none}
+select,button,input[type=number]{background:#101012;color:#d8d8de;border:1px solid #2c2c32;padding:3px 9px;font:inherit;cursor:pointer;border-radius:2px;white-space:nowrap}
+select:hover,button:hover{border-color:#8e8e98;color:#fff}
+button.primary{background:#fafafa;color:#0a0a0a;border-color:#fafafa;font-weight:700}
+button.primary:hover{background:#dcdce2;color:#000}
+button.reward-btn{background:#f5f5f7;color:#0a0a0a;border-color:#ffffff;font-weight:700;letter-spacing:.4px}
+button.reward-btn:hover{background:#ffffff;box-shadow:0 0 12px rgba(255,255,255,.35)}
+button.punish-btn{background:#151518;color:#f4f4f6;border:1px dashed #a8a8b3;font-weight:700;letter-spacing:.4px}
+button.punish-btn:hover{border-color:#fff;background:#202025}
+button[aria-selected=true],button[aria-pressed=true]{border-color:#fff;color:#fff;background:#1c1c20}
+:focus-visible{outline:2px solid #fff;outline-offset:1px}
+#adapterBanner{display:none;align-items:center;justify-content:space-between;gap:12px;padding:4px 12px;background:#141417;border-bottom:1px solid #2d2d34;color:#d4d4dc;font-size:11px}
+#adapterBanner b{color:#fff}
+#ledger{margin-left:auto;color:#9898a2;font-size:11px;white-space:nowrap}
+#ledger b{color:#fff;font-weight:600}
+main{display:grid;grid-template-columns:360px minmax(0,1fr);min-height:0}
+#left{display:grid;grid-template-rows:auto minmax(190px,0.95fr) minmax(0,1.15fr);border-right:1px solid #1f1f23;min-height:0;background:#0a0a0a}
+.pane-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 10px;height:27px;border-bottom:1px solid #1a1a1e;background:#0d0d10;color:#8e8e98;font-size:10.5px;letter-spacing:.7px}
+.pane-bar b{color:#e5e5e5;font-weight:600}
+#arenaWrap{display:grid;grid-template-rows:27px minmax(0,1fr) auto;border-bottom:1px solid #1f1f23;min-height:0}
+#arenaStage{position:relative;min-height:0;background:#08080a;display:flex;align-items:center;justify-content:center;padding:6px}
+#taskCanvas{width:100%;height:100%;max-height:220px;display:block;border:1px solid #25252b;border-radius:3px;cursor:crosshair;touch-action:none}
+#taskToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:5px 10px;border-top:1px solid #17171b;font-size:10.5px;color:#9898a2}
+#taskToolbar button{padding:1px 6px;font-size:10px}
+#controlsWrap{display:grid;grid-template-rows:27px minmax(0,1fr);min-height:0}
+#controlsScroll{overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:9px}
+.ctrl-group{border:1px solid #1d1d22;border-radius:3px;padding:7px 8px;background:#0c0c0e}
+.ctrl-title{font-size:10px;letter-spacing:.8px;color:#8e8e98;margin-bottom:6px;display:flex;justify-content:space-between}
+.pop-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.chip-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:5px 7px;text-align:left;background:#101013;border:1px solid #26262c;border-radius:2px}
+.chip-btn .cname{font-size:10.5px;font-weight:700;color:#ececf0}
+.chip-btn .cmeta{font-size:9.8px;color:#94949e;font-variant-numeric:tabular-nums}
+.chip-btn[aria-pressed=true]{border-color:#fff;background:#19191e}
+.slider-row{display:grid;grid-template-columns:96px 1fr 48px;align-items:center;gap:6px;font-size:10.5px;margin-bottom:4px}
+.slider-row:last-child{margin-bottom:0}
+.slider-row label{color:#b4b4be;overflow:hidden;text-overflow:ellipsis}
+.slider-row input[type=range]{width:100%;accent-color:#ffffff;cursor:pointer;margin:0}
+.slider-row span{text-align:right;color:#e5e5e5;font-variant-numeric:tabular-nums;font-size:10px}
+.honesty-note{font-size:9.8px;color:#85858f;line-height:1.4;border-top:1px solid #1c1c21;padding-top:6px}
+#right{display:grid;grid-template-rows:32px minmax(0,1.08fr) 28px minmax(0,0.92fr);min-height:0;min-width:0;background:#0a0a0a}
+.tab-strip{display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid #1f1f23;overflow-x:auto;scrollbar-width:none}
+.tab-strip button{background:none;border:1px solid transparent;color:#9696a0;font-size:10.5px;letter-spacing:.6px;padding:3px 8px}
+.tab-strip button[aria-selected=true]{border-color:#fff;color:#fff;background:#1a1a1f}
+.pill-right{margin-left:auto;color:#9e9ea8;font-size:10.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill-right b{color:#fff}
+.stage-box{position:relative;min-height:0;margin:5px 8px;border:1px solid #26262c;border-radius:4px;overflow:hidden;background:#0a0a0a}
+.stage-box::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.014) 0,rgba(255,255,255,.014) 1px,transparent 1px,transparent 3px)}
+.stage-box canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+.overlay-card{position:absolute;top:7px;right:10px;background:rgba(10,10,12,.88);border:1px solid #2e2e36;border-radius:3px;padding:5px 8px;font-size:10px;color:#ccccd4;pointer-events:none;white-space:pre;line-height:1.42;font-variant-numeric:tabular-nums;z-index:2}
+.overlay-card b{color:#fff}
+footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 12px;border-top:1px solid #1f1f23;color:#8e8e98;font-size:10.5px;white-space:nowrap;overflow:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#settingsModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:30;place-items:center}
+#settingsModal.open{display:grid}
+.modal-panel{width:min(460px,92vw);background:#0e0e11;border:1px solid #3c3c46;border-radius:4px;padding:14px 16px;color:#e5e5e5}
+.modal-panel h2{margin:0 0 10px;font-size:12px;letter-spacing:1.2px;color:#fff}
+.modal-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #1e1e24;font-size:11px}
+@media (max-width:920px){main{grid-template-columns:1fr;grid-template-rows:46vh minmax(0,1fr)}#left{border-right:0;border-bottom:1px solid #1f1f23}#ledger{display:none}}
+</style>
+
+<div id="app">
+  <header>
+    <div class="brand">O<span>/</span>ABNN</div>
+    <div class="sep"></div>
+    <select id="taskSelect" aria-label="Sensory task and arena">
+      <option value="pong">Cortical Pong Reflex Arena</option>
+      <option value="pad">2D Sensory Drawing Pad (16×16)</option>
+      <option value="forage">Embodied Foraging Arena</option>
+      <option value="mnist">Micro-MNIST Stream (320×16×16)</option>
+      <option value="wave">Phase-Shifted Sinusoid (Native ABNN)</option>
+    </select>
+    <select id="encoderSelect" aria-label="Afferent spike encoding law">
+      <option value="poisson">Poisson Rate Coding</option>
+      <option value="latency">First-Spike Latency (.sel)</option>
+    </select>
+    <select id="membraneSelect" aria-label="Membrane differential equation from sel/spiking.sel">
+      <option value="lif">LIF Exp-Euler (.sel)</option>
+      <option value="izh">Izhikevich RK2 (.sel)</option>
+    </select>
+    <button id="runToggleBtn" class="primary" aria-pressed="true" title="Pause or resume real-time spiking simulation (Space)">RUNNING</button>
+    <button id="rewardBtn" class="reward-btn" aria-label="Inject positive phasic dopamine reward (+REWARD, shortcut R)" title="Inject +1.0 phasic dopamine burst into active STDP eligibility traces (Shortcut: R)">+REWARD</button>
+    <button id="punishBtn" class="punish-btn" aria-label="Inject negative phasic dopamine punishment (-PUNISH, shortcut P)" title="Inject -0.85 phasic dopamine dip into active STDP eligibility traces (Shortcut: P)">−PUNISH</button>
+    <button id="settingsBtn" aria-haspopup="dialog" title="Compute backend toggle (WebGPU 1M synapses vs CPU Worker) and model.bnn checkpoint I/O">SETTINGS</button>
+    <button id="shareBtn" title="Copy shareable URL hash configuration">SHARE</button>
+    <div id="ledger" aria-live="off"><b>—</b> syn · <b>—</b> FPS · R = <b>0.00</b> · EMA = <b>—</b></div>
+  </header>
+
+  <div id="adapterBanner" role="status" aria-live="polite">
+    <span id="adapterBannerText"></span>
+    <button id="bannerDismissBtn" style="padding:1px 7px;font-size:10px">OK</button>
+  </div>
+
+  <main>
+    <section id="left" aria-label="Sensory Arena and Neuromodulatory Controls">
+      <div class="pane-bar" style="display:none"></div>
+      <div id="arenaWrap">
+        <div class="pane-bar">
+          <b id="arenaTitle">CORTICAL PONG REFLEX ARENA</b>
+          <span id="arenaTelemetry">HITS 0 · RALLY 0</span>
+        </div>
+        <div id="arenaStage">
+          <canvas id="taskCanvas" width="240" height="200" role="img" aria-label="Interactive sensory task canvas and drawing pad"></canvas>
+        </div>
+        <div id="taskToolbar">
+          <span id="taskHint">Closed-loop motor readout steers right paddle</span>
+          <div id="padControls" style="display:none;gap:3px;margin-left:auto;flex-wrap:wrap">
+            <button type="button" data-glyph="0">0</button>
+            <button type="button" data-glyph="1">1</button>
+            <button type="button" data-glyph="2">2</button>
+            <button type="button" data-glyph="3">3</button>
+            <button type="button" data-glyph="4">4</button>
+            <button type="button" data-glyph="7">7</button>
+            <button type="button" data-glyph="8">8</button>
+            <button type="button" id="padSampleMnistBtn" title="Load sample from <64KB Micro-MNIST shard">µMNIST</button>
+            <button type="button" id="padClearBtn">CLEAR</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="controlsWrap">
+        <div class="pane-bar">
+          <b>POPULATIONS, PROJECTIONS &amp; PLASTICITY</b>
+          <span>sel/spiking.sel</span>
+        </div>
+        <div id="controlsScroll">
+          <div class="ctrl-group" role="group" aria-label="Neuron populations">
+            <div class="ctrl-title"><span>NEURON POPULATIONS (ARIA)</span><span>Hz · CV</span></div>
+            <div class="pop-grid" id="populationControls">
+              <button type="button" class="chip-btn" data-population="input" aria-pressed="false" aria-label="Afferent input population">
+                <span class="cname">AFFERENT IN [256]</span>
+                <span class="cmeta" id="popMeta-input">0.0 Hz · CV 0.00</span>
+              </button>
+              <button type="button" class="chip-btn" data-population="output" aria-pressed="true" aria-label="Output readout population">
+                <span class="cname">READOUT OUT [64]</span>
+                <span class="cmeta" id="popMeta-output">0.0 Hz · CV 0.00</span>
+              </button>
+              <button type="button" class="chip-btn" data-population="hid-exc" aria-pressed="false" aria-label="Cortical excitatory hidden population">
+                <span class="cname">CORTICAL EXC [3276]</span>
+                <span class="cmeta" id="popMeta-hid-exc">0.0 Hz · CV 0.00</span>
+              </button>
+              <button type="button" class="chip-btn" data-population="hid-inh" aria-pressed="false" aria-label="Cortical inhibitory interneuron population">
+                <span class="cname">INTERNEURON INH [820]</span>
+                <span class="cmeta" id="popMeta-hid-inh">0.0 Hz · CV 0.00</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="ctrl-group" role="group" aria-label="Synapse projection groups">
+            <div class="ctrl-title"><span>SYNAPSE PROJECTIONS</span><span>mean w · |eTrace|</span></div>
+            <div class="pop-grid" id="synapseGroupControls">
+              <button type="button" class="chip-btn" data-synapse-group="in-out" aria-pressed="true" aria-label="Input to output direct projection group">
+                <span class="cname">IN → OUT</span>
+                <span class="cmeta" id="synMeta-in-out">w 0.26 · |e| 0.000</span>
+              </button>
+              <button type="button" class="chip-btn" data-synapse-group="in-hid" aria-pressed="false" aria-label="Input to cortical excitatory projection group">
+                <span class="cname">IN → EXC</span>
+                <span class="cmeta" id="synMeta-in-hid">w 0.40 · |e| 0.000</span>
+              </button>
+              <button type="button" class="chip-btn" data-synapse-group="exc-hid" aria-pressed="false" aria-label="Recurrent cortical excitatory 1/(d^2+1) projection group">
+                <span class="cname">EXC → CORTEX</span>
+                <span class="cmeta" id="synMeta-exc-hid">w 0.15 · |e| 0.000</span>
+              </button>
+              <button type="button" class="chip-btn" data-synapse-group="inh-hid" aria-pressed="false" aria-label="Local surround inhibitory projection group">
+                <span class="cname">INH → CORTEX</span>
+                <span class="cmeta" id="synMeta-inh-hid">w 0.21 · |e| 0.000</span>
+              </button>
+              <button type="button" class="chip-btn" data-synapse-group="hid-out" aria-pressed="false" aria-label="Cortical excitatory to output projection group">
+                <span class="cname">EXC → OUT</span>
+                <span class="cmeta" id="synMeta-hid-out">w 0.23 · |e| 0.000</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="ctrl-group" role="group" aria-label="Three-factor plasticity and homeostatic knobs">
+            <div class="ctrl-title"><span>THREE-FACTOR STDP &amp; HOMEOSTASIS</span><span id="cooldownBadge">GAIN 100%</span></div>
+            <div class="slider-row">
+              <label for="slTeacher">Teacher rate</label>
+              <input id="slTeacher" type="range" min="0.00" max="1.00" step="0.05" value="0.55">
+              <span id="valTeacher">0.55</span>
+            </div>
+            <div class="slider-row">
+              <label for="slEtaRew">Dopamine η</label>
+              <input id="slEtaRew" type="range" min="0.00" max="0.35" step="0.01" value="0.12">
+              <span id="valEtaRew">0.12</span>
+            </div>
+            <div class="slider-row">
+              <label for="slTauE">eTrace decay</label>
+              <input id="slTauE" type="range" min="0.005" max="0.20" step="0.005" value="0.04">
+              <span id="valTauE">0.040</span>
+            </div>
+            <div class="slider-row">
+              <label for="slTargetHz">Target Hz</label>
+              <input id="slTargetHz" type="range" min="2" max="40" step="1" value="12">
+              <span id="valTargetHz">12 Hz</span>
+            </div>
+            <div class="slider-row">
+              <label for="slExplore">Explore noise</label>
+              <input id="slExplore" type="range" min="0.10" max="1.00" step="0.05" value="0.45">
+              <span id="valExplore">0.45</span>
+            </div>
+          </div>
+
+          <div class="honesty-note">
+            <b>Research Archive Instrument:</b> All membrane potentials, rasters, weights, and eligibility traces read live flat buffers stepped by <code>sel/spiking.sel</code>. Experimental three-factor dynamics — no biological equivalence or production benchmark claims are asserted.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="right" aria-label="Cortical Sheet and Phosphor Oscilloscope">
+      <div class="tab-strip" role="tablist" aria-label="Primary inspection view">
+        <button type="button" role="tab" data-view="sheet" aria-selected="true">CORTICAL SHEET (64×64)</button>
+        <button type="button" role="tab" data-view="weights" aria-selected="false">WEIGHT MATRIX</button>
+        <button type="button" role="tab" data-view="eligibility" aria-selected="false">ELIGIBILITY &amp; DOPAMINE FIELD</button>
+        <div class="pill-right" id="topStagePill">V_m [−65..−45 mV] · spikes highlighted</div>
+      </div>
+
+      <div class="stage-box" role="tabpanel" aria-label="Cortical activity sheet and synaptic matrix viewport">
+        <canvas id="primaryCanvas" tabindex="0" role="img" aria-label="Real-time 2D cortical membrane potential sheet and synaptic weight matrix"></canvas>
+        <div class="overlay-card" id="primaryReadout">CORTEX 64×64 · 4,096 NRN</div>
+      </div>
+
+      <div class="tab-strip" role="tablist" aria-label="Phosphor oscilloscope channel">
+        <button type="button" role="tab" data-scope="raster" aria-selected="true">SPIKE RASTER (10×8)</button>
+        <button type="button" role="tab" data-scope="dopamine" aria-selected="false">DOPAMINE &amp; Δw_rew TRACE</button>
+        <button type="button" role="tab" data-scope="rates" aria-selected="false">READOUT RATES &amp; EMA LOSS</button>
+        <div class="pill-right" id="scopePill">10×8 GRATICULE · R = <b>+0.000</b></div>
+      </div>
+
+      <div class="stage-box" role="tabpanel" aria-label="10 by 8 division phosphor spike-raster and dopamine oscilloscope">
+        <canvas id="scopeCanvas" tabindex="0" role="img" aria-label="10 by 8 division phosphor oscilloscope showing spike rasters, firing rates, and decaying phasic dopamine traces"></canvas>
+        <div class="overlay-card" id="scopeReadout">DOPAMINE R = +0.000</div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="statusText">Initializing Selection Calculus (.sel) spiking engine…</span>
+    <span id="backendBadge">Shortcuts: [R] +REWARD · [P] −PUNISH · [Space] Run/Pause · MIT License</span>
+  </footer>
+  <div id="ariaLive" class="sr" aria-live="polite"></div>
+</div>
+
+<div id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+  <div class="modal-panel">
+    <h2 id="settingsHeading">ENGINE BACKEND &amp; CHECKPOINT SETTINGS</h2>
+    <div class="modal-row">
+      <label for="backendModeSelect">Compute Backend</label>
+      <select id="backendModeSelect">
+        <option value="auto">Auto (WebGPU 1M → CPU Worker)</option>
+        <option value="webgpu">Force WebGPU WGSL (1,000,000 syn)</option>
+        <option value="cpu">Force CPU Worker (Float32Array 65,536 syn)</option>
+      </select>
+    </div>
+    <div class="modal-row">
+      <label for="synCountSelect">WebGPU Synapse Scale</label>
+      <select id="synCountSelect">
+        <option value="1000000">1,000,000 Synapses (16 MB packed)</option>
+        <option value="262144">262,144 Synapses (4 MB packed)</option>
+        <option value="65536">65,536 Synapses (1 MB packed)</option>
+      </select>
+    </div>
+    <div class="modal-row">
+      <span>Binary Checkpoint (<code>model.bnn</code>)</span>
+      <div style="display:flex;gap:6px">
+        <button type="button" id="exportBnnBtn">SAVE .BNN</button>
+        <button type="button" id="importBnnBtn">LOAD .BNN</button>
+        <input type="file" id="importBnnInput" accept=".bnn,application/octet-stream" style="display:none">
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+      <button type="button" id="resetNetBtn">REBUILD GRAPH</button>
+      <button type="button" id="closeSettingsBtn" class="primary">DONE</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="app.mjs"></script>
+</html>

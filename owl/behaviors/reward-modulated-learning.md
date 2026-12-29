@@ -14,6 +14,6 @@ end-to-end sensorimotor and neuromodulatory loop connecting sensory spike encodi
 ## failure modes
 
 - runaway output bursting during high-exploration reward passes: if output spikes exceed `nOut * 150` in a pass, the engine immediately damps `exploreScale` by `0.85x` (floored at `0.30`) to prevent epileptic saturation while preserving stochastic exploration.
-- reward-driven loss divergence (`baselineEMA > 1.15 * bestEmaLoss`): the reward gain guard-rail throttles `kGain` to `25%` for a `5,000`-window cooldown before restoring full neuromodulatory gain.
-- unsigned 32-bit clock wraparound over long sessions: `renormalise_clock_and_times` shifts all `lastFired` timestamps down by the current clock base and resets visit counters once `clock > 4,000,000`.
-- browser lacking webgpu (`navigator.gpu` absent or adapter request denied): [spiking-workbench](../components/spiking-workbench.md) degrades cleanly to a deterministic web-worker cpu flat-buffer stepper at a reduced synapse count (`65,536` synapses) and surfaces an explicit adapter banner [not-implemented: webgpu browser spiking workbench].
+- reward-driven loss divergence (`baselineEMA > 1.15 * bestEmaLoss`): the reward gain guard-rail throttles `kGain` to `25%` for a cooldown window before restoring full neuromodulatory gain.
+- unsigned 32-bit clock wraparound over long sessions: `renormalise_clock_and_times` / `renormalize_clock` shifts all `lastFired` timestamps down by the current clock base and resets visit counters once `clock > 4,000,000`.
+- browser lacking webgpu (`navigator.gpu` absent or adapter request denied): [spiking-workbench](../components/spiking-workbench.md) degrades cleanly to a deterministic web-worker cpu flat-buffer stepper (`viewer/worker.mjs`) at `65,536` synapses and surfaces an explicit adapter banner.

@@ -1,0 +1,219 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ABNN Headless Browser &amp; WebGPU Parity Harness</title>
+<iframe id="wb" src="/viewer/index.html" style="width:1280px;height:820px;border:0"></iframe>
+<script type="module">
+import {
+  requestWebGpuDevice,
+  WebGpuSpikingEngine,
+  CpuSpikingEngine,
+} from '/viewer/engine.mjs';
+
+const errors = [];
+window.addEventListener('error', (e) => errors.push(`harness: ${e.message}`));
+window.addEventListener('unhandledrejection', (e) => errors.push(`harness-promise: ${String(e.reason)}`));
+
+const frame = document.querySelector('#wb');
+
+async function waitForWorkbench() {
+  const start = performance.now();
+  while (performance.now() - start < 15000) {
+    const win = frame.contentWindow;
+    if (win && win.__ABNN__ && win.__ABNN__.getGraphMeta()) {
+      return win;
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw new Error('Timed out waiting for viewer/index.html __ABNN__ boot');
+}
+
+async function runGpuVsCpuParity() {
+  const gpu = await requestWebGpuDevice();
+  if (!gpu) {
+    return { available: false };
+  }
+
+  // Deterministic zero-noise parity graph (`exploreScale = 0`, `teacherRate = 0`) so WGSL float32 and CPU float32
+  // execute the exact same sel/spiking.sel membrane, STDP, eligibility, and three-factor laws!
+  const cfg = {
+    nInput: 32,
+    nOutput: 16,
+    nHidden: 128,
+    nSynapses: 2048,
+    membraneMode: 'lif',
+    teacherRate: 0.0,
+    exploreScale: 0.0,
+    aLTP: 0.06,
+    aLTD: 0.03,
+    kTauE: 0.04,
+    etaRewardOut: 0.15,
+    etaRewardHid: 0.01,
+    wMin: 0.001,
+    wMax: 1.0,
+  };
+
+  const cpu = new CpuSpikingEngine(cfg, 4242);
+  const webgpu = new WebGpuSpikingEngine(gpu.device, gpu.label, cfg, 4242);
+  await webgpu.init();
+
+  // Give deterministic bias so outputs & hidden neurons fire repeatably across 25 ticks
+  cpu.bias.fill(1.6);
+  webgpu.bias.fill(1.6);
+
+  const afferent = new Uint8Array(32);
+  for (let step = 0; step < 24; step++) {
+    for (let i = 0; i < 32; i++) afferent[i] = ((i + step) % 3 === 0) ? 1 : 0;
+    const rew = step === 16 ? 0.85 : (step === 20 ? -0.5 : 0.0);
+    cpu.step(afferent, null, rew);
+    await webgpu.step(afferent, null, rew, true);
+  }
+
+  const gpuSynBuf = await webgpu.readFullSynapseBuffer();
+  const gpuSynF32 = new Float32Array(gpuSynBuf);
+
+  let maxWeightDiff = 0;
+  let nanCount = 0;
+  let outOfBoundsCount = 0;
+  for (let s = 0; s < cfg.nSynapses; s++) {
+    const gw = gpuSynF32[s * 4 + 2];
+    const cw = cpu.synF32[s * 4 + 2];
+    if (!Number.isFinite(gw) || !Number.isFinite(cw)) nanCount++;
+    if (gw < cfg.wMin - 1e-6 || gw > cfg.wMax + 1e-6) outOfBoundsCount++;
+    maxWeightDiff = Math.max(maxWeightDiff, Math.abs(gw - cw));
+  }
+
+  let maxVoltDiff = 0;
+  for (let n = cfg.nInput; n < cpu.graph.nNeuron; n++) {
+    if (!Number.isFinite(webgpu.v[n])) nanCount++;
+    maxVoltDiff = Math.max(maxVoltDiff, Math.abs(webgpu.v[n] - cpu.v[n]));
+  }
+
+  // Also benchmark 1,000,000-synapse WGSL dispatch throughput!
+  const bench1M = new WebGpuSpikingEngine(gpu.device, gpu.label, {
+    nInput: 256,
+    nOutput: 64,
+    nHidden: 4096,
+    nSynapses: 1_000_000,
+  }, 1337);
+  await bench1M.init();
+  const aff256 = new Uint8Array(256);
+  for (let i = 0; i < 256; i += 4) aff256[i] = 1;
+  const t0 = performance.now();
+  for (let k = 0; k < 10; k++) {
+    await bench1M.step(aff256, null, k === 5 ? 0.5 : 0.0, k === 9);
+  }
+  const msPerPass1M = (performance.now() - t0) / 10;
+
+  webgpu.destroy();
+  bench1M.destroy();
+
+  return {
+    available: true,
+    adapter: gpu.label,
+    maxWeightDiff,
+    maxVoltDiff,
+    nanCount,
+    outOfBoundsCount,
+    msPerPass1M,
+  };
+}
+
+async function main() {
+  try {
+    const win = await waitForWorkbench();
+    const doc = frame.contentDocument;
+
+    // Hook iframe console.error and uncaught errors
+    const origErr = win.console.error.bind(win.console);
+    win.console.error = (...args) => {
+      errors.push(`console.error: ${args.map(String).join(' ')}`);
+      origErr(...args);
+    };
+    win.addEventListener('error', (e) => errors.push(`iframe: ${e.message}`));
+    win.addEventListener('unhandledrejection', (e) => errors.push(`iframe-promise: ${String(e.reason)}`));
+
+    // Wait ~12 frames for live canvas rendering & simulation ticks
+    const tick0 = win.__ABNN__.state.tick;
+    await new Promise((r) => setTimeout(r, 450));
+    const tick1 = win.__ABNN__.state.tick;
+
+    // Check ARIA [data-population] and [data-synapse-group] controls
+    const popBtns = [...doc.querySelectorAll('[data-population]')];
+    const synBtns = [...doc.querySelectorAll('[data-synapse-group]')];
+    popBtns[2].click(); // select hid-exc
+    synBtns[2].click(); // select exc-hid
+
+    const popAriaOk = popBtns[2].getAttribute('aria-pressed') === 'true' && popBtns[2].hasAttribute('aria-label');
+    const synAriaOk = synBtns[2].getAttribute('aria-pressed') === 'true' && synBtns[2].hasAttribute('aria-label');
+
+    // Verify +REWARD and -PUNISH immediate dopamine trace excursions
+    const rBefore = win.__ABNN__.state.dopamine;
+    doc.querySelector('#rewardBtn').click();
+    const rAfterReward = win.__ABNN__.state.dopamine;
+    doc.querySelector('#punishBtn').click();
+    const rAfterPunish = win.__ABNN__.state.dopamine;
+
+    // Verify non-blank canvas ink on primaryCanvas, scopeCanvas, and taskCanvas
+    function countNonBgPixels(canvas) {
+      const ctx = canvas.getContext('2d');
+      const { width, height } = canvas;
+      const d = ctx.getImageData(0, 0, Math.min(width, 300), Math.min(height, 220)).data;
+      let ink = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > 16 || d[i + 1] > 16 || d[i + 2] > 16) ink++;
+      }
+      return ink;
+    }
+
+    const inkSheet = countNonBgPixels(doc.querySelector('#primaryCanvas'));
+    const inkScope = countNonBgPixels(doc.querySelector('#scopeCanvas'));
+    const inkTask = countNonBgPixels(doc.querySelector('#taskCanvas'));
+
+    // Cycle through all inspection tabs and tasks to guarantee zero runtime errors
+    for (const tab of doc.querySelectorAll('[data-view]')) {
+      tab.click();
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    for (const st of doc.querySelectorAll('[data-scope]')) {
+      st.click();
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const taskSel = doc.querySelector('#taskSelect');
+    for (const val of ['pad', 'forage', 'mnist', 'wave', 'pong']) {
+      taskSel.value = val;
+      taskSel.dispatchEvent(new win.Event('change'));
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    // Run GPU-vs-CPU flat-buffer parity & 1M-synapse benchmark
+    const gpuParity = await runGpuVsCpuParity();
+
+    await fetch('/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ok: true,
+        errors,
+        activeBackend: win.__ABNN__.state.activeBackend,
+        nSynapses: win.__ABNN__.getGraphMeta().nSynapses,
+        ticksAdvanced: tick1 - tick0,
+        popCount: popBtns.length,
+        synCount: synBtns.length,
+        popAriaOk,
+        synAriaOk,
+        dopamineExcursion: { rBefore, rAfterReward, rAfterPunish },
+        canvasInk: { inkSheet, inkScope, inkTask },
+        gpuParity,
+      }),
+    });
+  } catch (err) {
+    await fetch('/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ok: false, error: String(err?.stack || err), errors }),
+    });
+  }
+}
+
+main();
+</script>

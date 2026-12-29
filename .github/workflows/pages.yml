@@ -1,0 +1,45 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage zero-backend Pages bundle (< 1 MB, strictly excluding 56 MB raw MNIST binaries)
+        run: |
+          mkdir -p _site/sel
+          cp -R viewer/* _site/
+          cp -R sel/* _site/sel/
+          if find _site -name '*-ubyte' | grep -q .; then
+            echo "ERROR: Raw MNIST ubyte binary leaked into _site!" >&2
+            exit 1
+          fi
+          BYTES=$(du -sb _site | awk '{print $1}')
+          echo "Pages bundle size: ${BYTES} bytes"
+          if [ "$BYTES" -ge 1048576 ]; then
+            echo "ERROR: Pages bundle exceeds 1 MB budget (${BYTES} bytes)" >&2
+            exit 1
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

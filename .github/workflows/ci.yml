@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: browser-actions/setup-chrome@v1
+      - name: Install Mesa software Vulkan drivers for headless Chrome WebGPU
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Run analytical membrane, STDP, credit-assignment, OWL, and headless Chrome suites
+        run: node --test tests/*.test.mjs
+        env:
+          ABNN_SOFTWARE_GPU: "1"
