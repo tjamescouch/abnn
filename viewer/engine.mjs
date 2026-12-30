@@ -803,12 +803,20 @@ fn renormalize_clock(@builtin(global_invocation_id) gid: vec3<u32>) {
 `;
 }
 
-export async function requestWebGpuDevice() {
+export async function requestWebGpuDevice({ allowFallback = true } = {}) {
   if (!globalThis.navigator?.gpu) return null;
   const adapter =
     (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })) ??
-    (await navigator.gpu.requestAdapter());
+    (allowFallback ? await navigator.gpu.requestAdapter() : null);
   if (!adapter) return null;
+  const info = adapter.info || {};
+  const label = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'WebGPU Adapter';
+  const isFallback = Boolean(
+    adapter.isFallbackAdapter ||
+    info.isFallbackAdapter ||
+    /swiftshader|llvmpipe|lavapipe|software|basic render/i.test(label)
+  );
+  if (!allowFallback && isFallback) return null;
   const wantedStorage = Math.min(adapter.limits.maxStorageBufferBindingSize, 256 * 1024 * 1024);
   const wantedBuf = Math.min(adapter.limits.maxBufferSize, 256 * 1024 * 1024);
   const wantedBindings = Math.min(adapter.limits.maxStorageBuffersPerShaderStage, 10);
@@ -819,10 +827,10 @@ export async function requestWebGpuDevice() {
       maxStorageBuffersPerShaderStage: wantedBindings,
     },
   });
-  const info = adapter.info || {};
-  const label = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'WebGPU Adapter';
-  return { adapter, device, label };
+  return { adapter, device, label, isFallback };
 }
+
+const PIPELINE_CACHE = new WeakMap();
 
 export class WebGpuSpikingEngine {
   constructor(device, label, cfg = {}, seed = 1337) {
@@ -869,6 +877,16 @@ export class WebGpuSpikingEngine {
     this._uniformU32 = new Uint32Array(this._uniformBufData);
     this._uniformF32 = new Float32Array(this._uniformBufData);
     this._readbackInFlight = false;
+    this._stepsSinceReadback = 0;
+    this.onReadback = null;
+  }
+
+  isReadbackInFlight() {
+    return this._readbackInFlight;
+  }
+
+  canPipelineStep() {
+    return !this._readbackInFlight || this._stepsSinceReadback < 4;
   }
 
   async init() {
@@ -876,20 +894,41 @@ export class WebGpuSpikingEngine {
     const U = GPUBufferUsage;
     const { nNeuron, nInput, nOutput, nSynapses, synBuffer } = this.graph;
 
-    const code = buildWgslShaderSource();
-    d.pushErrorScope('validation');
-    const module = d.createShaderModule({ code });
-    const [pIntegrate, pTraverse, pRenorm] = await Promise.all([
-      d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'integrate_neurons' } }),
-      d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'traverse_synapses' } }),
-      d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'renormalize_clock' } }),
-    ]);
-    const err = await d.popErrorScope();
-    if (err) throw new Error(`WGSL validation failed: ${err.message}`);
+    let cached = PIPELINE_CACHE.get(d);
+    if (!cached) {
+      const code = buildWgslShaderSource();
+      d.pushErrorScope('validation');
+      const module = d.createShaderModule({ code });
+      // Explicit BindGroupLayout shared across all 3 pipelines avoids auto-layout dead-binding mismatches!
+      const bgl = d.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+          { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+          { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        ],
+      });
+      const pl = d.createPipelineLayout({ bindGroupLayouts: [bgl] });
+      const [pIntegrate, pTraverse, pRenorm] = await Promise.all([
+        d.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: 'integrate_neurons' } }),
+        d.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: 'traverse_synapses' } }),
+        d.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: 'renormalize_clock' } }),
+      ]);
+      const err = await d.popErrorScope();
+      if (err) throw new Error(`WGSL validation failed: ${err.message}`);
+      cached = { bgl, pIntegrate, pTraverse, pRenorm };
+      PIPELINE_CACHE.set(d, cached);
+    }
 
-    this.pIntegrate = pIntegrate;
-    this.pTraverse = pTraverse;
-    this.pRenorm = pRenorm;
+    this.pIntegrate = cached.pIntegrate;
+    this.pTraverse = cached.pTraverse;
+    this.pRenorm = cached.pRenorm;
 
     const mkBuf = (size, usage, initData = null) => {
       const aligned = Math.max(16, Math.ceil(size / 4) * 4);
@@ -925,49 +964,8 @@ export class WebGpuSpikingEngine {
     this.sliceLen = Math.min(256, Math.floor(nSynapses / 5) || nSynapses);
     this.bStageSynSlices = mkBuf(5 * this.sliceLen * 20, U.MAP_READ | U.COPY_DST);
 
-    const makeGroup = (pipeline) => {
-      // Only include bindings used by this entryPoint so `layout: 'auto'` matches cleanly!
-      const layout = pipeline.getBindGroupLayout(0);
-      const all = [
-        [0, this.bUniform],
-        [1, this.bSyn],
-        [2, this.bETrace],
-        [3, this.bNeuronState],
-        [4, this.bRateHz],
-        [5, this.bIAccum],
-        [6, this.bLastFired],
-        [7, this.bSpikes],
-        [8, this.bInput],
-        [9, this.bCounters],
-      ];
-      return layout ? all : all;
-    };
-    void makeGroup;
-
-    // Explicit BindGroupLayout shared across all 3 pipelines avoids auto-layout dead-binding mismatches!
-    const bgl = d.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-        { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-      ],
-    });
-    const pl = d.createPipelineLayout({ bindGroupLayouts: [bgl] });
-    [this.pIntegrate, this.pTraverse, this.pRenorm] = await Promise.all([
-      d.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: 'integrate_neurons' } }),
-      d.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: 'traverse_synapses' } }),
-      d.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: 'renormalize_clock' } }),
-    ]);
-
     this.bindGroup = d.createBindGroup({
-      layout: bgl,
+      layout: cached.bgl,
       entries: [
         { binding: 0, resource: { buffer: this.bUniform } },
         { binding: 1, resource: { buffer: this.bSyn } },
@@ -1062,9 +1060,9 @@ export class WebGpuSpikingEngine {
 
   /**
    * Dispatch one simulation step on WebGPU without blocking the UI thread.
-   * When `syncReadback = true` (used in tests), awaits exact GPU buffer readback immediately.
+   * When `syncReadback = true` (used in tests/warm-up), awaits exact GPU buffer readback immediately.
    */
-  async step(afferentSpikes, expectedOut = null, externalReward = 0.0, syncReadback = false) {
+  async step(afferentSpikes, expectedOut = null, externalReward = 0.0, syncReadback = false, wantReadback = true) {
     const d = this.device;
     const cfg = this.cfg;
     const { nNeuron, nInput, nOutput, nSynapses } = this.graph;
@@ -1132,9 +1130,11 @@ export class WebGpuSpikingEngine {
     if (syncReadback && this._pendingMapPromise) {
       await this._pendingMapPromise;
     }
-    const wantRead = !this._readbackInFlight && (syncReadback || true);
+    const wantRead = !this._readbackInFlight && (syncReadback || wantReadback);
     if (wantRead) {
       this._readbackInFlight = true;
+      this._stepsSinceReadback = 0;
+      const readClock = this.clock;
       let off = 0;
       enc.copyBufferToBuffer(this.bNeuronState, 0, this.bStageNeurons, off, nNeuron * 16);
       off += nNeuron * 16;
@@ -1194,6 +1194,14 @@ export class WebGpuSpikingEngine {
         this.bStageSynSlices.unmap();
         this._readbackInFlight = false;
         this._pendingMapPromise = null;
+        if (this.onReadback) {
+          this.onReadback({
+            clock: readClock,
+            outSpikes: this.lastOutSpikes,
+            dwRew: this.lastDwRew,
+            dwTeach: this.lastDwTeach,
+          });
+        }
       }).catch((e) => {
         this._readbackInFlight = false;
         this._pendingMapPromise = null;
@@ -1203,6 +1211,7 @@ export class WebGpuSpikingEngine {
 
       if (syncReadback) await mapPromise;
     } else {
+      if (this._readbackInFlight) this._stepsSinceReadback++;
       d.queue.submit([enc.finish()]);
     }
 
@@ -1235,6 +1244,7 @@ export class WebGpuSpikingEngine {
 
   destroy() {
     this._destroyed = true;
+    this.onReadback = null;
     for (const b of [
       this.bUniform, this.bSyn, this.bETrace, this.bNeuronState, this.bRateHz,
       this.bIAccum, this.bLastFired, this.bSpikes, this.bInput, this.bCounters,

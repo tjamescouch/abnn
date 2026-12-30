@@ -79,6 +79,7 @@ const state = {
   activeBackend: 'initializing',
   adapterName: '',
   webgpuSynapses: 1_000_000,
+  explicitSynCount: false,
   taskName: 'pong',
   encoderMode: 'poisson',
   membraneMode: 'lif',
@@ -125,6 +126,9 @@ let gpuEngine = null;
 let cpuWorker = null;
 let cpuInlineFallback = null;
 let workerBusy = false;
+let backendReady = false;
+let hasRenderedLiveReadback = false;
+let lastTelemetryDomTs = 0;
 let graphMeta = null;
 let liveV = new Float32Array(DEFAULT_CONFIG.nInput + DEFAULT_CONFIG.nOutput + DEFAULT_CONFIG.nHidden).fill(-65);
 let liveVTh = new Float32Array(liveV.length).fill(-52);
@@ -152,7 +156,10 @@ function loadHashState() {
   if (params.get('backend') && ['auto', 'webgpu', 'cpu'].includes(params.get('backend'))) state.backendPreference = params.get('backend');
   if (params.get('syn')) {
     const n = Number(params.get('syn'));
-    if ([1000000, 262144, 65536].includes(n)) state.webgpuSynapses = n;
+    if ([1000000, 262144, 65536].includes(n)) {
+      state.webgpuSynapses = n;
+      state.explicitSynCount = true;
+    }
   }
   if (params.get('pop')) state.selectedPopulation = params.get('pop');
   if (params.get('grp')) state.selectedSynapseGroup = params.get('grp');
@@ -228,6 +235,8 @@ function updateTaskToolbar() {
 
 // ---- Engine Initialization (WebGPU 1M-Synapse -> Web Worker CPU Fallback) ----
 async function initSpikingBackend() {
+  backendReady = false;
+  hasRenderedLiveReadback = false;
   if (gpuEngine) {
     gpuEngine.destroy();
     gpuEngine = null;
@@ -238,6 +247,7 @@ async function initSpikingBackend() {
     workerBusy = false;
   }
   cpuInlineFallback = null;
+  graphMeta = null;
 
   state.cfg.membraneMode = state.membraneMode;
 
@@ -245,6 +255,10 @@ async function initSpikingBackend() {
     try {
       const gpu = await requestWebGpuDevice();
       if (gpu) {
+        if (gpu.isFallback && state.backendPreference === 'auto' && !state.explicitSynCount) {
+          state.webgpuSynapses = state.cfg.cpuFallbackSynapses;
+          synCountSelect.value = String(state.webgpuSynapses);
+        }
         const gpuCfg = { ...state.cfg, nSynapses: state.webgpuSynapses };
         const eng = new WebGpuSpikingEngine(gpu.device, gpu.label, gpuCfg, 1337);
         await eng.init();
@@ -252,13 +266,44 @@ async function initSpikingBackend() {
         graphMeta = eng.graph;
         state.activeBackend = 'webgpu';
         state.adapterName = gpu.label;
+        eng.onReadback = (rb) => {
+          if (gpuEngine !== eng) return;
+          liveV = eng.v;
+          liveVTh = eng.vTh;
+          liveRateHz = eng.rateHz;
+          liveSpikes = eng.spikes;
+          if (eng.inspectorSlices) liveInspector = eng.inspectorSlices;
+          state.dwRew = rb.dwRew;
+          state.dwTeach = rb.dwTeach;
+          pushHistory(histDwRew, rb.dwRew);
+          recordRasterSpikes(rb.clock);
+          if (!hasRenderedLiveReadback || performance.now() - lastTelemetryDomTs >= 60) {
+            hasRenderedLiveReadback = true;
+            updateTelemetryDom();
+          }
+        };
+        // Flush initial packed synapse upload, warm up WGSL pipelines, and populate live readouts before boot signals ready
+        for (let w = 0; w < 4; w++) {
+          await advanceSimulationStep(w === 3, w === 3);
+        }
+        hasRenderedLiveReadback = true;
+        updateTelemetryDom();
+        backendReady = true;
         adapterBanner.style.display = 'none';
+        const synBadge = graphMeta.nSynapses >= 1_000_000
+          ? `${(graphMeta.nSynapses / 1e6).toFixed(2)}M`
+          : `${(graphMeta.nSynapses / 1e3).toFixed(1)}K`;
         statusText.textContent = `WebGPU WGSL active (${gpu.label}) · ${graphMeta.nSynapses.toLocaleString()} packed 16-byte synapses · sel/spiking.sel`;
-        backendBadge.textContent = `WEBGPU · ${(graphMeta.nSynapses / 1e6).toFixed(2)}M SYN · MIT`;
+        backendBadge.textContent = `WEBGPU · ${synBadge} SYN · MIT`;
         return;
       }
     } catch (err) {
       console.warn('WebGPU init fallback to CPU Worker:', err);
+      if (gpuEngine) {
+        gpuEngine.destroy();
+        gpuEngine = null;
+      }
+      graphMeta = null;
     }
   }
 
@@ -300,6 +345,10 @@ async function initSpikingBackend() {
         liveSpikes = msg.spikes;
         if (msg.inspectorSlices) liveInspector = msg.inspectorSlices;
         ingestStepStats(msg.stats);
+        if (!hasRenderedLiveReadback || performance.now() - lastTelemetryDomTs >= 60) {
+          hasRenderedLiveReadback = true;
+          updateTelemetryDom();
+        }
       } else if (msg.type === 'exported_bnn') {
         triggerDownloadBnn(msg.buffer);
       } else if (msg.type === 'imported_bnn') {
@@ -309,6 +358,8 @@ async function initSpikingBackend() {
     cpuWorker = worker;
     state.activeBackend = 'cpu-worker';
     state.adapterName = 'Web Worker Float32Array';
+    updateTelemetryDom();
+    backendReady = true;
     statusText.textContent = `CPU Web Worker active · ${graphMeta.nSynapses.toLocaleString()} packed synapses · sel/spiking.sel`;
     backendBadge.textContent = `CPU WORKER · ${(graphMeta.nSynapses / 1e3).toFixed(1)}K SYN · MIT`;
   } catch (workerErr) {
@@ -316,6 +367,12 @@ async function initSpikingBackend() {
     cpuInlineFallback = new CpuSpikingEngine(cpuCfg, 1337);
     graphMeta = cpuInlineFallback.graph;
     state.activeBackend = 'cpu-inline';
+    for (let w = 0; w < 4; w++) {
+      await advanceSimulationStep();
+    }
+    hasRenderedLiveReadback = true;
+    updateTelemetryDom();
+    backendReady = true;
     statusText.textContent = `CPU Float32Array active · ${graphMeta.nSynapses.toLocaleString()} synapses · sel/spiking.sel`;
     backendBadge.textContent = `CPU · ${(graphMeta.nSynapses / 1e3).toFixed(1)}K SYN · MIT`;
   }
@@ -326,45 +383,48 @@ function pushHistory(arr, val) {
   arr[arr.length - 1] = val;
 }
 
-function ingestStepStats(stats) {
+function recordRasterSpikes(tick) {
+  if (!graphMeta) return;
+  const { nInput, nOutput, nHidExc, nNeuron } = graphMeta;
+  // Map 64 raster tracks across the 4 populations (16 tracks each) so every population is visible!
+  for (let row = 0; row < 64; row++) {
+    let idx = 0;
+    let pop = 'input';
+    if (row < 16) {
+      idx = Math.floor((row / 16) * nInput);
+      pop = 'input';
+    } else if (row < 32) {
+      idx = nInput + Math.floor(((row - 16) / 16) * nOutput);
+      pop = 'output';
+    } else if (row < 52) {
+      idx = nInput + nOutput + Math.floor(((row - 32) / 20) * nHidExc);
+      pop = 'hid-exc';
+    } else {
+      const inhStart = nInput + nOutput + nHidExc;
+      idx = inhStart + Math.floor(((row - 52) / 12) * Math.max(1, nNeuron - inhStart));
+      pop = 'hid-inh';
+    }
+    if (liveSpikes[idx]) {
+      rasterEvents.push({ tick, row, pop });
+    }
+  }
+  const cutoff = tick - 220;
+  while (rasterEvents.length > 0 && rasterEvents[0].tick < cutoff) {
+    rasterEvents.shift();
+  }
+}
+
+function ingestStepStats(stats, includeBufferStats = true) {
   state.tick = stats.clock;
   state.dopamine = stats.dopamine;
   state.rNorm = stats.rNorm;
-  state.dwRew = stats.dwRew;
-  state.dwTeach = stats.dwTeach;
-
   pushHistory(histDopamine, stats.dopamine);
-  pushHistory(histDwRew, stats.dwRew);
 
-  // Record sampled spikes into rolling oscilloscope raster window
-  if (graphMeta) {
-    const { nInput, nOutput, nHidExc, nNeuron } = graphMeta;
-    // Map 64 raster tracks across the 4 populations (16 tracks each) so every population is visible!
-    for (let row = 0; row < 64; row++) {
-      let idx = 0;
-      let pop = 'input';
-      if (row < 16) {
-        idx = Math.floor((row / 16) * nInput);
-        pop = 'input';
-      } else if (row < 32) {
-        idx = nInput + Math.floor(((row - 16) / 16) * nOutput);
-        pop = 'output';
-      } else if (row < 52) {
-        idx = nInput + nOutput + Math.floor(((row - 32) / 20) * nHidExc);
-        pop = 'hid-exc';
-      } else {
-        const inhStart = nInput + nOutput + nHidExc;
-        idx = inhStart + Math.floor(((row - 52) / 12) * Math.max(1, nNeuron - inhStart));
-        pop = 'hid-inh';
-      }
-      if (liveSpikes[idx]) {
-        rasterEvents.push({ tick: state.tick, row, pop });
-      }
-    }
-    const cutoff = state.tick - 220;
-    while (rasterEvents.length > 0 && rasterEvents[0].tick < cutoff) {
-      rasterEvents.shift();
-    }
+  if (includeBufferStats) {
+    state.dwRew = stats.dwRew;
+    state.dwTeach = stats.dwTeach;
+    pushHistory(histDwRew, stats.dwRew);
+    recordRasterSpikes(stats.clock);
   }
 }
 
@@ -386,7 +446,7 @@ function announce(msg) {
 // ---- Simulation Stepper ----
 let pendingExternalReward = 0.0;
 
-async function advanceSimulationStep() {
+async function advanceSimulationStep(syncReadback = false, wantReadback = true) {
   if (!graphMeta) return;
   const activeTask = tasks[state.taskName];
   const outStart = graphMeta.nInput;
@@ -437,13 +497,13 @@ async function advanceSimulationStep() {
   if (gpuEngine) {
     gpuEngine.gain.set(rateFilter.gain);
     gpuEngine.bias.set(rateFilter.bias);
-    const stats = await gpuEngine.step(afferentBuf, taskOut.expected, totalReward, false);
+    const stats = await gpuEngine.step(afferentBuf, taskOut.expected, totalReward, syncReadback, wantReadback);
     liveV = gpuEngine.v;
     liveVTh = gpuEngine.vTh;
     liveRateHz = gpuEngine.rateHz;
     liveSpikes = gpuEngine.spikes;
     if (gpuEngine.inspectorSlices) liveInspector = gpuEngine.inspectorSlices;
-    ingestStepStats(stats);
+    ingestStepStats(stats, false);
   } else if (cpuWorker) {
     if (!workerBusy) {
       workerBusy = true;
@@ -925,6 +985,7 @@ function renderScopeStage() {
 // ---- ARIA Telemetry Readouts for Populations & Projection Groups ----
 function updateTelemetryDom() {
   if (!graphMeta) return;
+  lastTelemetryDomTs = performance.now();
 
   for (const pop of graphMeta.populations) {
     let sum = 0;
@@ -1165,6 +1226,7 @@ backendModeSelect.addEventListener('change', async () => {
 });
 synCountSelect.addEventListener('change', async () => {
   state.webgpuSynapses = Number(synCountSelect.value);
+  state.explicitSynCount = true;
   if (state.activeBackend === 'webgpu') {
     await initSpikingBackend();
   }
@@ -1248,7 +1310,7 @@ globalThis.__ABNN__ = {
   histDwRew,
   histLoss,
   rasterEvents,
-  getGraphMeta: () => graphMeta,
+  getGraphMeta: () => (backendReady ? graphMeta : null),
   injectPhasicDopamine,
   advanceSimulationStep,
 };
@@ -1256,19 +1318,34 @@ globalThis.__ABNN__ = {
 // ---- Main 60 FPS Render & Simulation Loop ----
 let lastFrameTs = performance.now();
 let domFrameCounter = 0;
+let stepBatchBusy = false;
+
+async function stepSimulationBatch() {
+  if (stepBatchBusy || !state.running || !backendReady || !graphMeta) return;
+  stepBatchBusy = true;
+  try {
+    if (state.activeBackend === 'webgpu') {
+      // Run 2 sub-steps per frame when caught up, or pipeline up to 4 bounded steps while a slow/software readback is in flight
+      if (gpuEngine && !gpuEngine.isReadbackInFlight()) {
+        await advanceSimulationStep(false, false);
+        await advanceSimulationStep(false, true);
+      } else if (gpuEngine && gpuEngine.canPipelineStep()) {
+        await advanceSimulationStep(false, false);
+      }
+    } else {
+      await advanceSimulationStep();
+    }
+  } finally {
+    stepBatchBusy = false;
+  }
+}
 
 async function mainLoop(nowTs) {
   const dtFrame = Math.max(1, nowTs - lastFrameTs);
   lastFrameTs = nowTs;
   state.fps = 0.92 * state.fps + 0.08 * Math.min(120, 1000 / dtFrame);
 
-  if (state.running && graphMeta) {
-    // Run 2 sub-steps per frame on WebGPU (or 1 on Worker) for brisk closed-loop sensorimotor dynamics at 60 FPS
-    const stepsPerFrame = state.activeBackend === 'webgpu' ? 2 : 1;
-    for (let k = 0; k < stepsPerFrame; k++) {
-      await advanceSimulationStep();
-    }
-  }
+  await stepSimulationBatch();
 
   renderTaskArena();
   renderPrimaryStage();
