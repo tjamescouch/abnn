@@ -93,6 +93,10 @@ footer{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
       <option value="lif">LIF Exp-Euler (.sel)</option>
       <option value="izh">Izhikevich RK2 (.sel)</option>
     </select>
+    <select id="creditSelect" aria-label="Spatial credit-assignment rule from sel/spiking.sel">
+      <option value="apical-eprop">Apical Broadcast e-prop (.sel)</option>
+      <option value="scalar-stdp">Scalar 3-Factor R-STDP (.sel)</option>
+    </select>
     <button id="runToggleBtn" class="primary" aria-pressed="true" title="Pause or resume real-time spiking simulation (Space)">RUNNING</button>
     <button id="rewardBtn" class="reward-btn" aria-label="Inject positive phasic dopamine reward (+REWARD, shortcut R)" title="Inject +1.0 phasic dopamine burst into active STDP eligibility traces (Shortcut: R)">+REWARD</button>
     <button id="punishBtn" class="punish-btn" aria-label="Inject negative phasic dopamine punishment (-PUNISH, shortcut P)" title="Inject -0.85 phasic dopamine dip into active STDP eligibility traces (Shortcut: P)">−PUNISH</button>

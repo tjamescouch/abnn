@@ -197,3 +197,72 @@ affine_gain_step(gain, expected, smooth_rate, lr_gain) =
 
 affine_bias_step(bias, expected, smooth_rate, lr_bias) =
   clamp_val(bias + lr_bias * (expected - smooth_rate), -5.0, 5.0)
+
+-- 7. Surrogate-Gradient e-prop, Blanket Inhibition & Apical Broadcast Credit --
+-- Overcomes the Theta(N_synapses) spatial credit-assignment variance ceiling of
+-- global scalar R-STDP by pairing feedforward PV blanket inhibition (w - w_bal),
+-- voltage-gated surrogate sensitivity psi_j(t) (Bellec et al. 2020 e-prop),
+-- Schultz / AGREL surprise-modulated readout credit L_o^RL(t) (Roelfsema & Ooyen 2005),
+-- and top-down apical dendritic broadcast feedback L_h(t) = sum_o (w_ho - w_bal) * L_o(t).
+
+blanket_effective_w(w, w_bal, sign, use_blanket) =
+  (sign > 0.0) * (use_blanket * (w - w_bal) + (1.0 - use_blanket) * w) +
+  (sign <= 0.0) * (w * sign)
+
+pre_trace_step(eps_prev, spike, alpha_pre) =
+  eps_prev + alpha_pre * (spike - eps_prev)
+
+eprop_surrogate(v_sub, v_th, spike, psi_max, dv_surr) =
+  spike * psi_max +
+  (1.0 - spike) * (psi_max * max(0.0, 1.0 - max(0.0, v_th - v_sub) / max(dv_surr, 1e-6)))
+
+eprop_etrace_step(trace, k_tau_e, psi_post, eps_pre, trace_max) =
+  clamp_val(trace * (1.0 - k_tau_e) + psi_post * eps_pre, 0.0 - trace_max, trace_max)
+
+out_act_trace_step(act_prev, k_tau_e, spike, inst_out_mean, trace_max) =
+  clamp_val(act_prev * (1.0 - k_tau_e) + (spike - inst_out_mean), 0.0 - trace_max, trace_max)
+
+agrel_surprise(act_trace, reward_eff) =
+  (reward_eff > 0.0) * max(0.05, 1.0 - pi_win) + (reward_eff <= 0.0) * 1.0
+  where pi_win = 1.0 / (1.0 + exp((0.0 - 0.8) * abs(act_trace)))
+
+readout_rl_signal(act_trace, choice_dir, reward_eff, eta_rew) =
+  eta_rew * reward_eff * agrel_surprise(act_trace, reward_eff) * choice_dir
+
+readout_teach_signal(fast_rate, target_prob, teacher_rate, eta_teach) =
+  eta_teach * teacher_rate * (target_prob - fast_rate)
+
+readout_rl_signal_next(act_prev, k_tau_e, spike, inst_out_mean, choice_dir, reward_eff, eta_rew, trace_max) =
+  readout_rl_signal(
+    out_act_trace_step(act_prev, k_tau_e, spike, inst_out_mean, trace_max),
+    choice_dir, reward_eff, eta_rew
+  )
+
+apical_broadcast_dw(w, trace, psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out) =
+  clamp_val(
+    credit_rl * trace + credit_teach * psi_post * eps_pre - is_out * eta_l2 * (w - w_bal),
+    0.0 - cap,
+    cap
+  )
+  where cap = is_out * 0.025 + (1.0 - is_out) * 0.015
+
+apical_broadcast_w(w, trace, psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out, w_min, w_max) =
+  clamp_val(
+    w + apical_broadcast_dw(w, trace, psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out),
+    w_min,
+    w_max
+  )
+
+apical_synapse_dw_step(w, trace, k_tau_e, psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out, trace_max) =
+  apical_broadcast_dw(
+    w,
+    eprop_etrace_step(trace, k_tau_e, psi_post, eps_pre, trace_max),
+    psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out
+  )
+
+apical_synapse_w_step(w, trace, k_tau_e, psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out, trace_max, w_min, w_max) =
+  apical_broadcast_w(
+    w,
+    eprop_etrace_step(trace, k_tau_e, psi_post, eps_pre, trace_max),
+    psi_post, eps_pre, credit_rl, credit_teach, w_bal, eta_l2, is_out, w_min, w_max
+  )

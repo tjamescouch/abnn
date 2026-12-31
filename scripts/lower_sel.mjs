@@ -215,8 +215,52 @@ const BUNDLES = [
       ['affine_bias_step', ['bias', 'expected', 'r_prev', 'lr_bias'], ['']],
     ],
   ],
+  [
+    'eprop_neuron_step',
+    ['eps_prev', 'fast_prev', 'spike', 'v_sub', 'v_th', 'alpha_pre', 'alpha_fast', 'psi_max', 'dv_surr'],
+    [
+      ['pre_trace_step', ['eps_prev', 'spike', 'alpha_pre'], ['']],
+      ['pre_trace_step', ['fast_prev', 'spike', 'alpha_fast'], ['']],
+      ['eprop_surrogate', ['v_sub', 'v_th', 'spike', 'psi_max', 'dv_surr'], ['', 'v_sub']],
+    ],
+  ],
+  [
+    'readout_credit_step',
+    [
+      'act_prev', 'k_tau_e', 'spike', 'inst_out_mean',
+      'choice_dir', 'reward_eff', 'fast_rate', 'target_prob',
+      'teacher_rate', 'eta_rew', 'eta_teach', 'trace_max',
+    ],
+    [
+      ['out_act_trace_step', ['act_prev', 'k_tau_e', 'spike', 'inst_out_mean', 'trace_max'], ['']],
+      ['readout_rl_signal_next', ['act_prev', 'k_tau_e', 'spike', 'inst_out_mean', 'choice_dir', 'reward_eff', 'eta_rew', 'trace_max'], ['']],
+      ['readout_teach_signal', ['fast_rate', 'target_prob', 'teacher_rate', 'eta_teach'], ['']],
+      ['agrel_surprise', ['act_prev', 'reward_eff'], ['']],
+    ],
+  ],
+  [
+    'apical_synapse_step',
+    [
+      'w', 'trace', 'k_tau_e', 'psi_post', 'eps_pre',
+      'credit_rl', 'credit_teach', 'w_bal', 'sign', 'use_blanket',
+      'eta_l2', 'is_out', 'trace_max', 'w_min', 'w_max',
+    ],
+    [
+      ['blanket_effective_w', ['w', 'w_bal', 'sign', 'use_blanket'], ['']],
+      ['eprop_etrace_step', ['trace', 'k_tau_e', 'psi_post', 'eps_pre', 'trace_max'], ['']],
+      [
+        'apical_synapse_w_step',
+        ['w', 'trace', 'k_tau_e', 'psi_post', 'eps_pre', 'credit_rl', 'credit_teach', 'w_bal', 'eta_l2', 'is_out', 'trace_max', 'w_min', 'w_max'],
+        [''],
+      ],
+      [
+        'apical_synapse_dw_step',
+        ['w', 'trace', 'k_tau_e', 'psi_post', 'eps_pre', 'credit_rl', 'credit_teach', 'w_bal', 'eta_l2', 'is_out', 'trace_max'],
+        ['', 'credit_rl'],
+      ],
+    ],
+  ],
 ];
-
 function parseForwardSsa(irText, paramNames) {
   const insns = [];
   const aliases = new Map();

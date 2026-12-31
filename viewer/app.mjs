@@ -28,6 +28,7 @@ import { fitCanvas, drawGraticule10x8, drawPhosphorTrace, INK, FONT } from './pl
 const taskSelect = document.querySelector('#taskSelect');
 const encoderSelect = document.querySelector('#encoderSelect');
 const membraneSelect = document.querySelector('#membraneSelect');
+const creditSelect = document.querySelector('#creditSelect');
 const runToggleBtn = document.querySelector('#runToggleBtn');
 const rewardBtn = document.querySelector('#rewardBtn');
 const punishBtn = document.querySelector('#punishBtn');
@@ -82,6 +83,7 @@ const state = {
   taskName: 'pong',
   encoderMode: 'poisson',
   membraneMode: 'lif',
+  creditMode: 'apical-eprop',
   activeView: 'sheet', // 'sheet' | 'weights' | 'eligibility'
   activeScope: 'raster', // 'raster' | 'dopamine' | 'rates'
   selectedPopulation: 'output',
@@ -147,6 +149,7 @@ function loadHashState() {
   if (params.get('task') && tasks[params.get('task')]) state.taskName = params.get('task');
   if (params.get('enc') && ['poisson', 'latency'].includes(params.get('enc'))) state.encoderMode = params.get('enc');
   if (params.get('mem') && ['lif', 'izh'].includes(params.get('mem'))) state.membraneMode = params.get('mem');
+  if (params.get('credit') && ['apical-eprop', 'scalar-stdp'].includes(params.get('credit'))) { state.creditMode = params.get('credit'); state.cfg.creditMode = state.creditMode; }
   if (params.get('view') && ['sheet', 'weights', 'eligibility'].includes(params.get('view'))) state.activeView = params.get('view');
   if (params.get('scope') && ['raster', 'dopamine', 'rates'].includes(params.get('scope'))) state.activeScope = params.get('scope');
   if (params.get('backend') && ['auto', 'webgpu', 'cpu'].includes(params.get('backend'))) state.backendPreference = params.get('backend');
@@ -166,6 +169,7 @@ function encodeHashState() {
   p.set('task', state.taskName);
   p.set('enc', state.encoderMode);
   p.set('mem', state.membraneMode);
+  p.set('credit', state.creditMode);
   p.set('view', state.activeView);
   p.set('scope', state.activeScope);
   p.set('pop', state.selectedPopulation);
@@ -182,6 +186,7 @@ function syncDomControlsFromState() {
   taskSelect.value = state.taskName;
   encoderSelect.value = state.encoderMode;
   membraneSelect.value = state.membraneMode;
+  if (creditSelect) creditSelect.value = state.creditMode;
   backendModeSelect.value = state.backendPreference;
   synCountSelect.value = String(state.webgpuSynapses);
 
@@ -240,6 +245,7 @@ async function initSpikingBackend() {
   cpuInlineFallback = null;
 
   state.cfg.membraneMode = state.membraneMode;
+  state.cfg.creditMode = state.creditMode;
 
   if (state.backendPreference !== 'cpu') {
     try {
@@ -997,6 +1003,15 @@ membraneSelect.addEventListener('change', () => {
   if (cpuWorker) cpuWorker.postMessage({ type: 'config', patch: { membraneMode: state.membraneMode } });
   if (cpuInlineFallback) cpuInlineFallback.cfg.membraneMode = state.membraneMode;
   announce(`Membrane dynamics switched to ${state.membraneMode.toUpperCase()} (sel/spiking.sel).`);
+});
+
+creditSelect?.addEventListener('change', () => {
+  state.creditMode = creditSelect.value;
+  state.cfg.creditMode = state.creditMode;
+  if (gpuEngine) gpuEngine.cfg.creditMode = state.creditMode;
+  if (cpuWorker) cpuWorker.postMessage({ type: 'config', patch: { creditMode: state.creditMode } });
+  if (cpuInlineFallback) cpuInlineFallback.cfg.creditMode = state.creditMode;
+  announce(`Credit-assignment law switched to ${state.creditMode} (sel/spiking.sel).`);
 });
 
 runToggleBtn.addEventListener('click', () => {

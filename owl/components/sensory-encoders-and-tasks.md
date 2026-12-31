@@ -11,7 +11,7 @@ spike-train encoders, stimulus generators, and closed-loop sensorimotor arenas c
 ## capabilities
 
 - encode live pointer strokes from the `16 x 16` `2`D drawing pad into both Poisson rate-coded and `.sel`-derived first-spike latency-coded afferent bursts
-- step closed-loop Cortical Pong and `2`D chemotactic foraging arenas where motor population spike counts steer the paddle or agent and intercepts, nutrient beacons, or hazards emit phasic `+REWARD` or `-PUNISH` dopamine pulses
+- step closed-loop Cortical Pong and `2`D chemotactic foraging arenas where motor population spike counts steer the paddle or agent using policy-invariant potential-based progress shaping (`|e_y(t)| - |e_y(t+1)|` on ball approach) and emit phasic `+REWARD` or `-PUNISH` dopamine pulses on intercepts, misses, nutrient beacons, or hazards
 - stream compact sub-`64 KB` micro-MNIST digit shards over static HTTP for client-side classification conditioning without loading `56 MB` raw IDX binaries
 - generate deterministic or phase-jumped continuous sinusoid waveforms and smooth binary readout spikes through exponential rate filtering and adaptive z-score rescaling
 - run the native C++ desktop `FunctionalDataset` MNIST/waveform harness and character sequence crawlers (`abnn/src/`) [deprecated: superseded by zero-backend .sel-to-WebGPU spiking arena]

@@ -1,15 +1,14 @@
 # reward-modulated-learning
 
-end-to-end sensorimotor and neuromodulatory loop connecting sensory spike encoding, 16-byte flat-buffer synaptic traversal, stdp eligibility tagging, homeostatic stabilization, and phasic dopamine gating.
+end-to-end sensorimotor and neuromodulatory loop connecting sensory spike encoding, blanket-inhibited membrane integration, surrogate-gradient eligibility tagging, surprise-modulated readout credit, and apical dendritic broadcast plasticity.
 
 ## flow
 
 1. [sensory-encoders-and-tasks](../components/sensory-encoders-and-tasks.md) samples the next stimulus frame (`2`D pad stroke, Cortical Pong ball/paddle state, `2`D foraging beacon field, sinusoid waveform, or micro-MNIST digit) and encodes afferent spikes into the input neuron slice.
-2. during supervised warmup passes (`teacherRate >= 0.4`), the engine injects probabilistic teacher spikes into target readout neurons and anneals `teacherRate` monotonically toward `0.05` once variance and batch gates are satisfied.
-3. [spiking-membrane-and-stdp](../components/spiking-membrane-and-stdp.md) executes the parallel `16`-byte synaptic traversal and LIF or Izhikevich membrane integration pass on WebGPU (`~0.18 ms/pass` at `1,000,000` synapses) or the CPU worker, enforcing refractory windows and reserving readout spike capacity.
-4. co-active pre- and post-synaptic spikes increment per-synapse eligibility traces, apply pair-based STDP (`dt = t_post - t_pre`), and adapt homeostatic firing thresholds toward the target rate set-point.
-5. readout spikes are filtered into smoothed firing rates to steer closed-loop arena actions or evaluate task targets—and combine with user-triggered `+REWARD / -PUNISH` pulses in [spiking-workbench](../components/spiking-workbench.md)—to produce a baseline-centered scalar dopamine signal.
-6. the three-factor plasticity rule multiplies each decaying eligibility trace by the variance-normalized dopamine signal, clamps single-step deltas and `[wMin, wMax]`, and streams live cortical voltages, spike rasters, weight histograms, and frame-paced population telemetry to the workbench.
+2. [spiking-membrane-and-stdp](../components/spiking-membrane-and-stdp.md) integrates LIF or Izhikevich membranes across WebGPU (`< 1 ms/pass` at `1,000,000` synapses) or the CPU worker, enforcing refractory windows, reserving `OUT_CAP` readout spike capacity, adapting recurrent cortical homeostatic thresholds, and evaluating voltage-gated surrogate sensitivity `psi_j(t)` and pre-synaptic EPSP traces `eps_i(t)`.
+3. readout spikes update competitive post-synaptic action-innovation traces `a_o(t)` and combine filtered firing rates with task feedback and user-triggered `+REWARD / -PUNISH` pulses in [spiking-workbench](../components/spiking-workbench.md).
+4. in `apical-eprop` mode, each readout neuron computes a signed local learning signal combining Schultz/AGREL surprise-modulated phasic dopamine (`1 - pi_win` on positive reward, full reversal on punishment) with local `e-prop` readout error when `teacherRate > 0`, and active hidden-to-output synapses broadcast `(w_ho - w_bal) * L_o` backward into associative fixed-point hidden apical feedback accumulators.
+5. synaptic traversal delivers blanket-inhibited currents (`w - w_bal` on excitatory afferent and readout projections), updates forward `e-prop` eligibility traces (or pair-STDP traces in legacy `scalar-stdp` mode), clamps single-step deltas (`0.025` output, `0.015` hidden) and `[wMin, wMax]`, and streams live cortical voltages, spike rasters, weight histograms, and telemetry to the workbench.
 
 ## failure modes
 

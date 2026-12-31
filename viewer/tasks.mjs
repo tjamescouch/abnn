@@ -385,9 +385,11 @@ export class CorticalPongTask {
       for (let i = 0; i < half; i++) upAct += outputSpikesOrRates[i];
       for (let i = half; i < this.nOutput; i++) downAct += outputSpikesOrRates[i];
     }
+    const prevErrAbs = Math.abs(this.ballY - this.paddleY);
     const diff = (downAct - upAct) / Math.max(1, half);
     const move = Math.max(-0.028, Math.min(0.028, diff * 0.16));
     this.paddleY = Math.max(this.paddleH * 0.5, Math.min(1.0 - this.paddleH * 0.5, this.paddleY + move));
+    const postMoveErrAbs = Math.abs(this.ballY - this.paddleY);
 
     // Advance ball
     this.ballX += this.ballVx;
@@ -409,11 +411,12 @@ export class CorticalPongTask {
     }
 
     let phasicReward = 0.0;
-    // Continuous shaping toward ball elevation when ball approaches right cortical paddle
+    // Policy-invariant potential-based shaping Phi(s') - Phi(s) = |e_y(t)| - |e_y(t+1)| (Ng, Harada & Russell 1999)
+    // Rewards paddle motion toward incoming ball elevation without punishing corrective actions from far states.
     const errY = this.ballY - this.paddleY;
     if (this.ballVx > 0) {
-      const aligned = Math.abs(errY) < this.paddleH * 0.55;
-      phasicReward += aligned ? 0.035 : -0.015;
+      const aligned = Math.abs(errY) < this.paddleH * 0.38;
+      phasicReward += aligned ? 0.02 : (prevErrAbs - postMoveErrAbs) * 4.5;
     }
 
     // Right paddle plane at x = 0.92
