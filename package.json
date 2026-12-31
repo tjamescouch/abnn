@@ -1,12 +1,14 @@
 {
   "name": "abnn",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Million-Synapse reward-modulated spiking neural network: C++17/Metal archive + zero-backend .sel-to-WebGPU cortical workbench",
+  "description": "Million-Synapse reward-modulated & apical-broadcast spiking neural network: .sel-to-WebGPU cortical arena + sel2rtl Lattice ECP5 spiking reflex core",
   "license": "MIT",
   "scripts": {
     "lower": "node scripts/lower_sel.mjs",
+    "lower:rtl": "python3 scripts/lower_sel_rtl.py",
+    "synth:ecp5": "python3 scripts/synth_ecp5.py",
     "micro-mnist": "node scripts/build_micro_mnist.mjs",
     "test": "node --test tests/*.test.mjs"
   }

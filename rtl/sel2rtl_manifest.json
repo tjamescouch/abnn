@@ -1,0 +1,69 @@
+{
+  "source": "sel/spiking_fixed.sel",
+  "format": "Q2.14",
+  "kernels": [
+    {
+      "name": "abnn_lif_eprop_q14",
+      "file": "rtl/abnn_lif_eprop_q14.v",
+      "inputs": [
+        "v",
+        "i_syn",
+        "refrac",
+        "eps_prev",
+        "act_prev",
+        "v_th",
+        "inst_mean"
+      ],
+      "outputs": [
+        "y__0",
+        "y__1",
+        "y__2",
+        "y__3",
+        "y__4",
+        "y__5"
+      ],
+      "equiv_yosys_z3": "proved",
+      "formal_no_overflow_z3": "proved"
+    },
+    {
+      "name": "abnn_synapse_eprop_q14",
+      "file": "rtl/abnn_synapse_eprop_q14.v",
+      "inputs": [
+        "w",
+        "etrace",
+        "w_bal",
+        "sign_inh",
+        "spike_pre",
+        "eps_pre",
+        "psi_post",
+        "credit_post",
+        "learn_en",
+        "is_out"
+      ],
+      "outputs": [
+        "y__0",
+        "y__1",
+        "y__2",
+        "y__3"
+      ],
+      "equiv_yosys_z3": "proved",
+      "formal_no_overflow_z3": "proved"
+    },
+    {
+      "name": "abnn_readout_credit_q14",
+      "file": "rtl/abnn_readout_credit_q14.v",
+      "inputs": [
+        "act_trace",
+        "choice_dir",
+        "reward_scaled",
+        "err_teach",
+        "eta_teach"
+      ],
+      "outputs": [
+        "y"
+      ],
+      "equiv_yosys_z3": "proved",
+      "formal_no_overflow_z3": "proved"
+    }
+  ]
+}

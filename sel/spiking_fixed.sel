@@ -1,0 +1,90 @@
+-- Fixed-point Q2.14 (signed 16-bit [-2.0, +2.0), 1 LSB = 2^-14) Selection Calculus
+-- neuromorphic silicon laws for Lattice ECP5 (iCESugar-Pro LFE5U-25F & Cynthion LFE5U-12F/25F).
+--
+-- Lowered via sel2rtl (scripts/lower_sel_rtl.py) into bit-exact, Z3-proved overflow-free
+-- Verilog RTL modules:
+--   rtl/abnn_lif_eprop_q14.v      -- multiplier-free (0 DSP) shift-decay LIF + piecewise-linear e-prop surrogate
+--   rtl/abnn_synapse_eprop_q14.v  -- feedforward PV blanket inhibition + e-prop eligibility + apical 3-factor update
+--   rtl/abnn_readout_credit_q14.v -- piecewise-linear Schultz/AGREL surprise-modulated phasic dopamine credit
+
+-- 1. Overflow-Free Q2.14 Box & Symmetric Clamps ------------------------------
+-- Decomposes two-sided saturation into non-negative ReLU projections so no
+-- intermediate difference (x - lo) can reach +2.0 and wrap signed 16-bit Q2.14.
+
+clamp_pos_q14(x, hi) = hi - relu(hi - relu(x))
+
+clamp_sym_q14(x, lim) = clamp_pos_q14(x, lim) - clamp_pos_q14(0.0 - x, lim)
+
+clamp_neg_pos_q14(x, neg_mag, pos_mag) =
+  clamp_pos_q14(x, pos_mag) - clamp_pos_q14(0.0 - x, neg_mag)
+
+-- 2. Multiplier-Free Shift-Decay LIF & Piecewise-Linear e-prop Surrogate -----
+-- Discrete leaky membrane step with dyadic shift constants (alpha_m = 2^-3 = 0.125,
+-- input conductance shift g_m = 2^-1 = 0.5, refractory step dt_ref = 2^-2 = 0.25)
+-- and shift-clamp triangular surrogate sensitivity psi_j(t) over [v_th - 0.5, v_th]:
+--   V_sub(t) = clamp((1 - 2^-3) V(t-1) + 2^-1 I_syn(t), -0.75, +1.125)
+--   psi_j(t) = 1.0 if fired, 0.0 if refractory, else 1.0 - 2 * clamp_+(v_th - V_sub, 0.5)
+
+lif_v_sub_q14(v, i_syn) =
+  clamp_neg_pos_q14((v - 0.125 * v) + 0.5 * i_syn, 0.75, 1.125)
+
+eprop_surrogate_q14(v_sub, v_th, is_ref, fired) =
+  select(
+    fired > 0.0,
+    1.0,
+    select(is_ref > 0.0, 0.0, 1.0 - (gap + gap))
+  )
+  where gap = clamp_pos_q14(v_th - v_sub, 0.5)
+
+lif_eprop_step_q14(v, i_syn, refrac, eps_prev, act_prev, v_th, inst_mean) =
+  [v_next, fired, refrac_next, psi_next, eps_next, act_next]
+  where is_ref = refrac > 0.0
+        v_sub = lif_v_sub_q14(v, i_syn)
+        fired = select(is_ref, 0.0, select(v_sub >= v_th, 1.0, 0.0))
+        v_next = select(is_ref, 0.0, select(fired > 0.0, 0.0, v_sub))
+        refrac_next = select(is_ref, relu(refrac - 0.25), select(fired > 0.0, 0.25, 0.0))
+        psi_next = eprop_surrogate_q14(v_sub, v_th, refrac, fired)
+        eps_next = (eps_prev - 0.25 * eps_prev) + 0.25 * fired
+        act_next = clamp_sym_q14((act_prev - 0.125 * act_prev) + 0.5 * (fired - inst_mean), 1.0)
+
+-- 3. Feedforward PV Blanket Inhibition & Apical Broadcast 3-Factor Plasticity
+-- Non-negative stored weight w in [0.001, 1.0] subtracts w_bal on excitatory
+-- projections (w_eff = w - w_bal), accumulates shift-decay e-prop eligibility
+-- (k_tau_e = 2^-4 = 0.0625), broadcasts top-down apical credit (w - w_bal) * L_o,
+-- and enforces OWL per-layer delta caps (0.025 output, 0.015 hidden).
+
+blanket_w_eff_q14(w, w_bal, sign_inh) =
+  select(sign_inh > 0.0, 0.0 - w, w - w_bal)
+
+synapse_eprop_step_q14(w, etrace, w_bal, sign_inh, spike_pre, eps_pre, psi_post, credit_post, learn_en, is_out) =
+  [i_contrib, apical_fb, e_next, w_next]
+  where w_eff = blanket_w_eff_q14(w, w_bal, sign_inh)
+        i_contrib = select(spike_pre > 0.0, w_eff, 0.0)
+        apical_fb = select(is_out > 0.0, w_eff * credit_post, 0.0)
+        e_next = select(
+          learn_en > 0.0,
+          etrace,
+          clamp_sym_q14((etrace - 0.0625 * etrace) + 0.5 * (psi_post * eps_pre), 1.0)
+        )
+        cap = select(is_out > 0.0, 0.025, 0.015)
+        dw = select(learn_en > 0.0, clamp_sym_q14(credit_post * etrace, cap), 0.0)
+        w_raw = clamp_pos_q14(w + dw, 1.0)
+        w_next = 0.001 + relu(w_raw - 0.001)
+
+-- 4. Piecewise-Linear Schultz/AGREL Surprise-Modulated Readout Credit --------
+-- Multiplier-free linear confidence saturation on +REWARD (surprise in [0.125, 0.75]
+-- decreasing with |act_trace|) and full mistake reversal (1.0) on -PUNISH, with
+-- single-stage DSP depth (reward_scaled = eta_rew * R(t) in [-0.875, +0.875]).
+
+agrel_surprise_q14(act_trace, reward_scaled) =
+  select(
+    reward_scaled > 0.0,
+    0.125 + clamp_pos_q14(0.625 - 0.5 * abs(act_trace), 0.625),
+    1.0
+  )
+
+readout_credit_step_q14(act_trace, choice_dir, reward_scaled, err_teach, eta_teach) =
+  clamp_sym_q14(rl_signed + eta_teach * err_teach, 1.0)
+  where surp = agrel_surprise_q14(act_trace, reward_scaled)
+        rl_mag = reward_scaled * surp
+        rl_signed = select(choice_dir > 0.0, rl_mag, 0.0 - rl_mag)

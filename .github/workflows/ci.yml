@@ -18,9 +18,9 @@ jobs:
         with:
           node-version: "22"
       - uses: browser-actions/setup-chrome@v1
-      - name: Install Mesa software Vulkan drivers for headless Chrome WebGPU
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
-      - name: Run analytical membrane, STDP, credit-assignment, OWL, and headless Chrome suites
+      - name: Install Mesa Vulkan drivers (WebGPU) and Icarus Verilog (sel2rtl Dual-Oracle RTL)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers iverilog
+      - name: Run analytical membrane, STDP, credit-assignment, sel2rtl FPGA reflex, OWL, and headless Chrome suites
         run: node --test tests/*.test.mjs
         env:
           ABNN_SOFTWARE_GPU: "1"

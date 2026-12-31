@@ -1,0 +1,147 @@
+{
+  "core": "abnn_reflex_core",
+  "format": "Q2.14 (i16 datapath, i32 somatic/apical accumulators, 48-bit packed DP16KD synapse BRAM)",
+  "yosys_bare_core_cells": {
+    "LUT4": 6624,
+    "TRELLIS_FF": 3283,
+    "DP16KD": 2,
+    "MULT18X18D": 5,
+    "CCU2C": 1076,
+    "PFUMX": 922,
+    "L6MUX21": 7
+  },
+  "yosys_submodules": {
+    "abnn_lif_eprop_q14": {
+      "LUT4": 257,
+      "TRELLIS_FF": 81,
+      "DP16KD": 0,
+      "MULT18X18D": 0,
+      "CCU2C": 154,
+      "PFUMX": 1,
+      "L6MUX21": 0
+    },
+    "abnn_synapse_eprop_q14": {
+      "LUT4": 321,
+      "TRELLIS_FF": 64,
+      "DP16KD": 0,
+      "MULT18X18D": 2,
+      "CCU2C": 164,
+      "PFUMX": 3,
+      "L6MUX21": 0
+    },
+    "abnn_readout_credit_q14": {
+      "LUT4": 175,
+      "TRELLIS_FF": 16,
+      "DP16KD": 0,
+      "MULT18X18D": 2,
+      "CCU2C": 112,
+      "PFUMX": 1,
+      "L6MUX21": 0
+    }
+  },
+  "nextpnr_ecp5": {
+    "LFE5U-25F-6_CABGA256": {
+      "seeds": [
+        1,
+        2,
+        3
+      ],
+      "fmax_mhz_per_seed": [
+        23.53,
+        22.94,
+        22.52
+      ],
+      "median_fmax_mhz": 22.94,
+      "utilization": {
+        "TRELLIS_COMB": {
+          "used": 9246,
+          "available": 24288
+        },
+        "TRELLIS_FF": {
+          "used": 3505,
+          "available": 24288
+        },
+        "DP16KD": {
+          "used": 2,
+          "available": 56
+        },
+        "MULT18X18D": {
+          "used": 5,
+          "available": 28
+        },
+        "TRELLIS_IO": {
+          "used": 4,
+          "available": 197
+        }
+      }
+    },
+    "LFE5U-12F-8_CABGA256": {
+      "seeds": [
+        1
+      ],
+      "fmax_mhz_per_seed": [
+        30.26
+      ],
+      "median_fmax_mhz": 30.26,
+      "utilization": {
+        "TRELLIS_COMB": {
+          "used": 9246,
+          "available": 24288
+        },
+        "TRELLIS_FF": {
+          "used": 3505,
+          "available": 24288
+        },
+        "DP16KD": {
+          "used": 2,
+          "available": 56
+        },
+        "MULT18X18D": {
+          "used": 5,
+          "available": 28
+        },
+        "TRELLIS_IO": {
+          "used": 4,
+          "available": 197
+        }
+      }
+    }
+  },
+  "deterministic_timing_4x10x2_60syn": {
+    "clocks_per_tick": 152,
+    "clocks_per_5tick_burst_inference": 760,
+    "clocks_per_apical_eprop_learn": 75,
+    "clocks_per_1tick_plus_learn": 227,
+    "clocks_per_5tick_plus_learn": 835,
+    "at_lfe5u_25f_speed6_fmax": {
+      "clock_mhz": 22.94,
+      "tick_ns": 6626.0,
+      "tick_us": 6.626,
+      "burst5_inference_us": 33.13,
+      "apical_learn_ns": 3269.4,
+      "apical_learn_us": 3.269,
+      "combined_1tick_plus_learn_us": 9.895,
+      "combined_5tick_plus_learn_us": 36.399
+    },
+    "at_ecp5_speed8_fmax": {
+      "clock_mhz": 30.26,
+      "tick_ns": 5023.1,
+      "tick_us": 5.023,
+      "burst5_inference_us": 25.116,
+      "apical_learn_ns": 2478.5,
+      "apical_learn_us": 2.479,
+      "combined_1tick_plus_learn_us": 7.502,
+      "combined_5tick_plus_learn_us": 27.594
+    },
+    "at_20mhz_board_pll": {
+      "clock_mhz": 20.0,
+      "tick_ns": 7600.0,
+      "tick_us": 7.6,
+      "burst5_inference_us": 38.0,
+      "apical_learn_ns": 3750.0,
+      "apical_learn_us": 3.75,
+      "combined_1tick_plus_learn_us": 11.35,
+      "combined_5tick_plus_learn_us": 41.75
+    }
+  }
+}
